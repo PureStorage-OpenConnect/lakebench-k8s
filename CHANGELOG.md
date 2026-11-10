@@ -4,6 +4,12 @@ All notable changes to Lakebench are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- **A long continuous run failed its gate for streams that had run, or stopped before scoring**, because each stream's kept driver log was read whole into memory when the window closed, and a week's gold log (tens of GB) did not fit; the gate then reported gold as having processed nothing. Only the log's harness lines are now read, as a stream, the seam with the pod log is found on the kept log's end, and a log that cannot be read is named in the run's failure reasons.
+
 ## [1.7.18] - 2026-10-28
 
 ### Fixed

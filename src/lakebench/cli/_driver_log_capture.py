@@ -30,9 +30,11 @@ Call ``close()`` from ``finally:`` of ``_stop_streams``; it never raises.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import subprocess
 import threading
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +57,32 @@ _STAMP = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\
 # continues it (a single line can repeat).
 _OVERLAP_LINES = 3
 
+# The marker the harness puts on every line it writes to a driver log. The
+# continuous-mode parsers read only these lines, a small part of a log that
+# Spark's own INFO lines can grow to tens of GB over a long window.
+_HARNESS_MARK = "[lb] "
+_HARNESS_MARK_BYTES = _HARNESS_MARK.encode()
+
+# The end of a kept log held while it is read, to look for the live log
+# inside it: the live log's bytes, a stamp's worth per line (no RFC 3339
+# stamp kubectl writes is longer), and room for what the kept copy gained
+# between the live log being read and the kept copy being opened.
+_STAMP_BYTES = 64
+_WINDOW_SLACK_BYTES = 16 * 1024 * 1024
+
+# Bytes read per step when a kept log is searched backwards for its last
+# stamped line.
+_TAIL_CHUNK_BYTES = 64 * 1024
+
+
+def _live_after(tail: list[str], live_lines: list[str]) -> list[str] | None:
+    """The live lines after the last place *tail* occurs in them, or None
+    when it does not occur."""
+    for i in range(len(live_lines) - len(tail), -1, -1):
+        if live_lines[i : i + len(tail)] == tail:
+            return live_lines[i + len(tail) :]
+    return None
+
 
 def merge_logs(kept: str | None, live: str | None) -> str | None:
     """The driver's whole log from *kept* (the capture since the pod
@@ -67,14 +95,74 @@ def merge_logs(kept: str | None, live: str | None) -> str | None:
         return kept
     k = kept.splitlines()
     v = live.splitlines()
-    tail = k[-_OVERLAP_LINES:]
-    for i in range(len(v) - len(tail), -1, -1):
-        if v[i : i + len(tail)] == tail:
-            rest = v[i + len(tail) :]
-            return "\n".join(k + rest) + "\n"
+    rest = _live_after(k[-_OVERLAP_LINES:], v)
+    if rest is not None:
+        return "\n".join(k + rest) + "\n"
     if "\n".join(v) in kept:
         return kept
     return "\n".join(k + v) + "\n"
+
+
+def _stripped(raw: bytes) -> str:
+    """One line of a capture file as ``DriverLogCapturer.text`` reads it:
+    decoded, newlines translated as a text-mode read does, each stamp
+    removed."""
+    text = raw.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
+    return "".join(_STAMP.sub("", p, count=1) for p in text.splitlines(keepends=True))
+
+
+def _harness_only(lines: list[str]) -> str:
+    return "".join(line + "\n" for line in lines if _HARNESS_MARK in line)
+
+
+def _harness_lines(log: str | None) -> str | None:
+    """The harness lines of *log*, one per line; None stays None."""
+    if log is None:
+        return None
+    return _harness_only(log.splitlines())
+
+
+class _KeptScan:
+    """What one streaming read of a capture file keeps: whether its text is
+    non-empty, its harness lines, and its last lines as raw bytes.
+
+    The read stops at the size the file had when it was opened. A running
+    driver writes to it for as long as a large file takes to read, and lines
+    added meanwhile would push the live log out of the window.
+    """
+
+    def __init__(self, path: Path, window_bytes: int):
+        self.has_text = False
+        self.harness: list[str] = []
+        window: deque[bytes] = deque()
+        held = 0
+        with open(path, "rb") as fh:
+            left = os.fstat(fh.fileno()).st_size
+            for raw in fh:
+                raw = raw[:left]
+                left -= len(raw)
+                if not raw:
+                    break
+                if not self.has_text:
+                    self.has_text = bool(_stripped(raw))
+                if _HARNESS_MARK_BYTES in raw:
+                    self.harness.extend(
+                        line for line in _stripped(raw).splitlines() if _HARNESS_MARK in line
+                    )
+                window.append(raw)
+                held += len(raw)
+                # Hold one line past the overlap: only the file's last line
+                # can strip to nothing (a bare stamp with no newline yet).
+                while held > window_bytes and len(window) > _OVERLAP_LINES + 1:
+                    held -= len(window.popleft())
+        self.window = list(window)
+
+    def tail_lines(self) -> list[str]:
+        last = self.window[-(_OVERLAP_LINES + 1) :]
+        return "".join(_stripped(raw) for raw in last).splitlines()[-_OVERLAP_LINES:]
+
+    def window_text(self) -> str:
+        return "".join(_stripped(raw) for raw in self.window)
 
 
 class DriverLogCapturer:
@@ -130,6 +218,62 @@ class DriverLogCapturer:
         except OSError:
             return None
         return "".join(_STAMP.sub("", line, count=1) for line in raw.splitlines(keepends=True))
+
+    def harness_text(self, app: str) -> str | None:
+        """The harness lines of ``text(app)``, read as a stream: memory grows
+        with the harness lines kept, not with the file. None when no log was
+        kept or it cannot be read."""
+        path = self._newest_path(app)
+        if path is None:
+            return None
+        try:
+            scan = _KeptScan(path, 0)
+        except OSError:
+            return None
+        return _harness_only(scan.harness)
+
+    def merged_harness_text(self, app: str, live: str | None) -> str | None:
+        """The harness lines of ``merge_logs(text(app), live)``, without
+        reading the kept log whole.
+
+        The kept log is read as a stream that keeps its harness lines and a
+        window of its last lines; the seam with *live* is found on that
+        window's whole lines, as ``merge_logs`` finds it on the whole log.
+        The window holds *live*'s size, a stamp per line and 16 MiB more, so
+        the result differs from ``merge_logs`` only when *live* lies wholly
+        inside the kept log and ends more than 16 MiB before the kept log's
+        end: the live harness lines are then appended a second time.
+        """
+        path = self._newest_path(app)
+        scan = None
+        if path is not None:
+            window = 0
+            if live:
+                window = (
+                    len(live.encode("utf-8", "replace"))
+                    + _STAMP_BYTES * (live.count("\n") + 1)
+                    + _WINDOW_SLACK_BYTES
+                )
+            try:
+                scan = _KeptScan(path, window)
+            except OSError:
+                scan = None
+        if scan is None or not scan.has_text:
+            return _harness_lines(live)
+        if not live:
+            return _harness_only(scan.harness)
+        v = live.splitlines()
+        rest = _live_after(scan.tail_lines(), v)
+        if rest is not None:
+            return _harness_only(scan.harness + rest)
+        if "\n".join(v) in scan.window_text():
+            return _harness_only(scan.harness)
+        return _harness_only(scan.harness + v)
+
+    def _newest_path(self, app: str) -> Path | None:
+        with self._lock:
+            captures = list(self._captures.get(app, []))
+        return captures[-1][2] if captures else None
 
     def drain(self, app: str, timeout: float) -> None:
         """Wait up to *timeout* seconds for *app*'s newest tail to end.
@@ -406,14 +550,28 @@ class DriverLogCapturer:
     def _last_stamp(path: Path) -> str | None:
         """The RFC3339 timestamp of the last ``--timestamps`` line in *path*,
         for ``kubectl logs --since-time``. None if the file has no stamped
-        line (then the resumed tail falls back to the whole available log)."""
+        line (then the resumed tail falls back to the whole available log).
+        Reads the file backwards from its end, so a long capture is not
+        loaded whole."""
         try:
-            raw = path.read_text(errors="replace")
+            with open(path, "rb") as fh:
+                pos = fh.seek(0, 2)
+                carry = b""
+                while pos > 0:
+                    step = min(_TAIL_CHUNK_BYTES, pos)
+                    pos -= step
+                    fh.seek(pos)
+                    lines = (fh.read(step) + carry).split(b"\n")
+                    # Unless the read reached the start of the file, its first
+                    # piece may be the end of a longer line: complete it with
+                    # the next read back.
+                    carry = lines.pop(0) if pos > 0 else b""
+                    for raw in reversed(lines):
+                        for line in reversed(raw.decode("utf-8", "replace").splitlines()):
+                            if _STAMP.match(line):
+                                return line.split(" ", 1)[0]
         except OSError:
             return None
-        for line in reversed(raw.splitlines()):
-            if _STAMP.match(line):
-                return line.split(" ", 1)[0]
         return None
 
     def _start_tail(

@@ -4281,29 +4281,35 @@ def _run_sustained(
                     f"lakebench-{job_name}",
                     tail_lines=None,
                 )
+                kind = "lines"
                 if _driver_log_capturer is not None:
                     # The kept copy runs from the driver's start; the pod log
-                    # alone loses its front to kubelet rotation.
-                    from lakebench.cli._driver_log_capture import merge_logs
-
-                    logs = merge_logs(_driver_log_capturer.text(f"lakebench-{job_name}"), logs)
+                    # alone loses its front to kubelet rotation. Only its
+                    # harness lines are kept: every parser below reads those,
+                    # and over a long window the whole log outgrows memory.
+                    logs = _driver_log_capturer.merged_harness_text(f"lakebench-{job_name}", logs)
+                    kind = "harness lines"
                 driver_logs[job_name] = logs
                 # Diagnostic: report log capture status
                 if logs is None:
                     print_warning(f"{job_name}: no driver logs (pod not found)")
                 elif len(logs) == 0:
-                    print_warning(f"{job_name}: driver logs empty (0 bytes)")
+                    print_warning(f"{job_name}: driver logs empty (0 {kind})")
                 else:
                     lines = logs.strip().split("\n")
                     console.print(
-                        f"  {job_name}: captured {len(logs):,} bytes ({len(lines)} lines)"
+                        f"  {job_name}: captured {len(logs):,} bytes ({len(lines)} {kind})"
                     )
                     # Show first line to verify format
                     first = lines[0][:80] + "..." if len(lines[0]) > 80 else lines[0]
                     console.print(f"    first: {first}")
             except Exception as e:
                 driver_logs[job_name] = None
-                print_warning(f"{job_name}: log capture failed: {e}")
+                # The gate then finds nothing in this stream's log; the
+                # verdict also says the log was not read.
+                _unread = f"{job_name}: driver log could not be read: {e!r}"
+                print_error(_unread)
+                _record_failure(collector, _unread)
 
         # What each stream did inside the window, and the continuous gate:
         # data arriving during the window, several silver commits and gold
@@ -4480,7 +4486,7 @@ def _run_sustained(
                 run_id,
                 collector,
                 kept_log=(
-                    (lambda: _driver_log_capturer.text("lakebench-gold-refresh"))
+                    (lambda: _driver_log_capturer.harness_text("lakebench-gold-refresh"))
                     if _driver_log_capturer is not None
                     else None
                 ),
