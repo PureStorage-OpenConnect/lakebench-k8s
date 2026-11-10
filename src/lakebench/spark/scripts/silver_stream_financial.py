@@ -87,6 +87,7 @@ from common import (
     log_job_metrics,
     mark_stream_started,
     materialised_source,
+    quiet_task_logs,
     refuse_fresh_checkpoint_over_data,
     replay_possible,
     sealed_txns_filter,
@@ -1399,6 +1400,7 @@ def refuse_reused_silver(spark, checkpoint_uri) -> None:
 
 def main() -> None:
     spark = SparkSession.builder.appName("lb-silver-stream-financial").getOrCreate()
+    quiet_task_logs(spark)
     spark.conf.set("spark.sql.session.timeZone", "UTC")
 
     log("=" * 60)

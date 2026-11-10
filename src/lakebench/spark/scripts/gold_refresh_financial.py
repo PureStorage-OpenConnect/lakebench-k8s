@@ -95,6 +95,7 @@ from common import (
     iceberg_table_stats,
     log,
     one_line,
+    quiet_task_logs,
     refresh_table,
     sealed_txns_filter,
     sealed_txns_filter_at,
@@ -1317,6 +1318,7 @@ def _wait_for_silver(spark) -> None:
 def main() -> None:
     _install_signal_handlers()
     spark = SparkSession.builder.appName("lb-gold-refresh-financial").getOrCreate()
+    quiet_task_logs(spark)
     spark.conf.set("spark.sql.session.timeZone", "UTC")
 
     log("=" * 60)

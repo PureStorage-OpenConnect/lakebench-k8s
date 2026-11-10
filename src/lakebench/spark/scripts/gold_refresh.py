@@ -23,6 +23,7 @@ from common import (
     create_namespace,
     env,
     log,
+    quiet_task_logs,
     run_c360_gold_stream,
     set_utc_session,
 )
@@ -44,6 +45,7 @@ gold_tbl = f"{catalog}.{env('LB_GOLD_TABLE', 'gold.customer_executive_dashboard'
 # Spark session
 # ---------------------------------------------------------------------------
 spark = SparkSession.builder.appName("lb-gold-refresh").getOrCreate()
+quiet_task_logs(spark)
 set_utc_session(spark)
 
 log("=" * 60)

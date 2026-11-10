@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **A long continuous run failed its gate for streams that had run, or stopped before scoring**, because each stream's kept driver log was read whole into memory when the window closed, and a week's gold log (tens of GB) did not fit; the gate then reported gold as having processed nothing. Only the log's harness lines are now read, as a stream, the seam with the pod log is found on the kept log's end, and a log that cannot be read is named in the run's failure reasons.
 - **Listing a large bucket for its size was slow and silent**: botocore parsed every entry's timestamp, most of the listing's client time, though a size reads only key and size. A size listing now leaves the timestamp unparsed (about 4x the keys per second in an offline benchmark), and the run prints each layer's size and how long the listing took.
+- **A week-long stream driver wrote about 54 GB of logs, 99% of it Spark `TaskSetManager` start and finish lines**; the bronze, silver and gold stream drivers now log that class at WARN, so lost and failed tasks still show.
 
 ## [1.7.18] - 2026-10-28
 
