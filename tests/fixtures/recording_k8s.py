@@ -2532,6 +2532,12 @@ class K8sRecorder:
         monkeypatch.setattr(subprocess, "Popen", fake_popen)
         monkeypatch.setattr(boto3, "client", fake_boto3_client)
 
+        def fake_session_client(_session: Any, service_name: str, *a: Any, **kw: Any) -> Any:
+            return fake_boto3_client(service_name)
+
+        # A client made from a boto3 Session (S3Client's listing client).
+        monkeypatch.setattr(boto3.session.Session, "client", fake_session_client)
+
         # unittest.mock.patch is undone before teardown, so the teardown check
         # cannot see it: catch it when it is entered instead.
         import unittest.mock as um
@@ -2564,6 +2570,7 @@ class K8sRecorder:
                 "subprocess.run": fake_run,
                 "subprocess.Popen": fake_popen,
                 "boto3.client": fake_boto3_client,
+                "boto3.session.Session.client": fake_session_client,
             }
         )
         self._installed = True
@@ -2577,6 +2584,7 @@ class K8sRecorder:
             "subprocess.run": subprocess.run,
             "subprocess.Popen": subprocess.Popen,
             "boto3.client": boto3.client,
+            "boto3.session.Session.client": boto3.session.Session.client,
         }
         for key in self._fakes:
             if key.startswith("kubernetes.client."):

@@ -2966,9 +2966,25 @@ def _measure_bucket_sizes(cfg, collector) -> int | None:
         s3_cfg = cfg.platform.storage.s3
         s3_client = s3_client_from_config(s3_cfg)
         print_info("Measuring actual S3 bucket sizes...")
-        return collector.record_actual_sizes(
+        started = time.monotonic()
+        total = collector.record_actual_sizes(
             s3_client, s3_cfg.buckets.bronze, s3_cfg.buckets.silver, s3_cfg.buckets.gold
         )
+        run = collector.current_run
+        if run is not None:
+            sizes = (
+                (layer, getattr(run, f"{layer}_size_gb", None))
+                for layer in ("bronze", "silver", "gold")
+            )
+            console.print(
+                "  "
+                + ", ".join(
+                    f"{layer} {gb:,.2f} GB" if gb is not None else f"{layer} not measured"
+                    for layer, gb in sizes
+                )
+                + f" (listed in {time.monotonic() - started:.0f}s)"
+            )
+        return total
     except Exception as e:  # noqa: BLE001
         console.print(f"  [yellow]Could not measure S3 sizes: {e}[/yellow]")
         return None
@@ -4235,8 +4251,9 @@ def _run_sustained(
             job_manager, [n for _, n in submitted], opened_identity
         )
 
-        # Datagen's output size is the bronze bucket size the window-close
-        # listing records (_measure_bucket_sizes); bronze is not listed twice.
+        # Datagen's output size is the bronze bucket size the listing after
+        # the streams stop records (_measure_bucket_sizes); bronze is not
+        # listed twice.
         # S3 metadata gives no row count; _datagen_output_rows stays 0 so
         # ingest_ratio and pipeline_saturated read as unmeasured (None).
 
@@ -4471,10 +4488,6 @@ def _run_sustained(
             },
         )
 
-        # Bucket sizes and object counts as of the window close.
-        _total_s3_objects = _measure_bucket_sizes(cfg, collector)
-        _sizes_listed = True
-
         # Record the gold-refresh tick trail kept over the window: the
         # covered scorer and the AML gate read it after the streams stop.
         _scored_tick: dict | None = None
@@ -4520,6 +4533,11 @@ def _run_sustained(
             _driver_log_capturer = None
         for _job_type, job_name in submitted:
             _interrupt.finished("SparkApplication", f"lakebench-{job_name}")
+
+        # Bucket sizes and object counts once the streams have stopped, so
+        # nothing writes while a large bucket is listed.
+        _total_s3_objects = _measure_bucket_sizes(cfg, collector)
+        _sizes_listed = True
         _stage = "gates"
 
         _journal_safe(
