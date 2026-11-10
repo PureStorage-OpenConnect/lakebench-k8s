@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Breaking
+
+- **A continuous AML gold tick's `probe` phase no longer scans silver.transactions, so it is seconds instead of growing with the corpus; compare probe and tick totals with new runs only.** The newest ingest time detection saw (data freshness) is taken from the rows each tick already reads for its position and carried across ticks, with the same value as before. On a 7-day run the probe had reached 6,054 s of a 7,038 s tick.
+
 ### Fixed
 
 - **A long continuous run failed its gate for streams that had run, or stopped before scoring**, because each stream's kept driver log was read whole into memory when the window closed, and a week's gold log (tens of GB) did not fit; the gate then reported gold as having processed nothing. Only the log's harness lines are now read, as a stream, the seam with the pod log is found on the kept log's end, and a log that cannot be read is named in the run's failure reasons.

@@ -213,7 +213,7 @@ def _check(spark):
     _append(spark, 1, now - 100)
 
     # The pin: an append after the pin is not in the pinned frame.
-    txns, sid, _versions, rows, newest, tt = g._pin_silver(spark)
+    txns, sid, _versions, rows, tt = g._pin_silver(spark)
     assert sid is not None and rows == len(_rows(1)), (sid, rows)
     # AML-9 tick record: the snapshot's own metadata counts, read from the
     # real Iceberg summary (copy-on-write: no delete files) and its commit
@@ -230,7 +230,8 @@ def _check(spark):
 
     got = _dt.strptime(tt["committed_at"], "%Y-%m-%dT%H:%M:%S.%fZ")
     assert round((got - _dt(1970, 1, 1)).total_seconds() * 1e6) == want, (tt, want)
-    assert abs(newest - (now - 100)) < 1e-3, newest
+    _cut, _position, newest = g.tick_position(txns, None)
+    assert abs(newest / 1e6 - (now - 100)) < 1e-3, newest
     _append(spark, 2, now - 50)
     assert txns.count() == len(_rows(1))
     spark.sql("DELETE FROM lakehouse.silver.transactions WHERE ingest_ts > timestamp_seconds(0)")
