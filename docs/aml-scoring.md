@@ -18,7 +18,7 @@ The scorer runs as SQL through the Trino query engine after gold-finalize (batch
 | Txn precision | `txn_precision_by_rule` | On-target share weighted by payments |
 | Overall off-target rate (footer) | `fp_rate` | One rate over all alerts, shown with the total alert count |
 
-None of these is a production false-positive rate (next section). Each key is defined in [AML spec 8.4](benchmarks/aml/scoring.md#84-aml-scoring-reported-a-batch-run-without-a-result-fails).
+None of these is a production false-positive rate (next section). Each key is defined in [AML spec 8.4](benchmarks/aml/scoring.md#84-aml-scoring-reported-a-run-without-a-result-fails).
 
 The rules, their target typologies and what each detects are in [AML spec 4.2](benchmarks/aml/rules.md#42-detection-rules). The planted typologies, including the sanctions and PEP screening track, are in [sections 3.6 and 3.8](benchmarks/aml/typologies.md#36-typologies). A typology no rule targets has untestable recall, not zero.
 
@@ -59,7 +59,7 @@ What protects the held-out corpora:
 - [AML spec 4.2](benchmarks/aml/rules.md#42-detection-rules): reason codes and the rule list.
 - [AML spec 7.4](benchmarks/aml/execution-rules.md#74-lakebench-imposed-caps): per-alert evidence caps.
 - [AML spec 4.4](benchmarks/aml/pipeline.md#44-out-of-run-aml-commands): the `reference-score` command.
-- [AML spec 8.4](benchmarks/aml/scoring.md#84-aml-scoring-reported-a-batch-run-without-a-result-fails): continuous recall over covered instances.
+- [AML spec 8.4](benchmarks/aml/scoring.md#84-aml-scoring-reported-a-run-without-a-result-fails): continuous recall over covered instances.
 - [AML spec 8.5](benchmarks/aml/tm-operations.md#85-tm-operations): the TM operations layer.
 - [AML spec 8.6](benchmarks/aml/gold-timing.md#86-gold-finalize-timing): gold-finalize timing.
 - [AML spec 8.7](benchmarks/aml/scoring.md#87-alert-set): the alert set and comparability.

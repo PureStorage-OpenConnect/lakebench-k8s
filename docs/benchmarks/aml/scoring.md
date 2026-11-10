@@ -1,10 +1,11 @@
 # AML benchmark: scoring, alert set and reference detector
 
-## 8.4 AML scoring (reported; a batch run without a result fails)
+## 8.4 AML scoring (reported; a run without a result fails)
 
-Recall and false-positive figures never decide the verdict. A batch run fails
-when its scorer counts zero alerts ([5](correctness.md#5-correctness-contract))
-or scoring produced no result.
+Recall and false-positive figures never decide the verdict. A batch or
+continuous run fails when its scorer counts zero alerts
+([5](correctness.md#5-correctness-contract)) or scoring produced no result
+(`financial_scoring.status: not_scored`, failed with its reason).
 
 - The scorer runs as SQL through the Trino query engine; its `recall.json`
   is assembled into `financial_scoring`.
@@ -108,7 +109,9 @@ does not reach the score.
   - the score job failed or was interrupted.
 
   An earlier tick is never scored instead, and the current tables never stand
-  in for a recorded snapshot.
+  in for a recorded snapshot. A not_scored run fails with the reason, except
+  when the run had already failed a gate or ended before scoring: that
+  failure is the one the verdict names.
 - The scored tick's alert-set fingerprint is recorded in
   `experiment.results.alert_set_continuous` as a diagnostic, never a result:
   continuous alerts depend on when ticks ran.

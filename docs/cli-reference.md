@@ -806,7 +806,7 @@ with `lakebench logs`. A job already gone is reported as not running.
 For an AML (financial) deployment whose `lakebench-gold-refresh` is
 running, `stop` first asks it to finish the detection pass it is running
 (see
-[AML scoring](benchmarks/aml/scoring.md#84-aml-scoring-reported-a-batch-run-without-a-result-fails)) and
+[AML scoring](benchmarks/aml/scoring.md#84-aml-scoring-reported-a-run-without-a-result-fails)) and
 waits up to 300 s. If that is not confirmed, or Ctrl-C ends the wait, `stop`
 warns "gold.alerts may hold a partial tick" (a tick is one detection pass)
 and deletes the jobs anyway.

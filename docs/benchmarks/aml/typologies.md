@@ -18,7 +18,7 @@ adds `sanctions_match` and `pep_match`: 17 manifest types.
   `scatter_gather`, `synthetic_identity`, `tbml_repeated_invoice`.
   Recall for an unmapped typology is untestable, not zero.
 - `random` is a control: its hit rate is the chance floor
-  ([8.4](scoring.md#84-aml-scoring-reported-a-batch-run-without-a-result-fails)).
+  ([8.4](scoring.md#84-aml-scoring-reported-a-run-without-a-result-fails)).
 - The fidelity gate
   ([8.8](scoring.md#88-band-leakage-report-and-reference-detector)) scores
   the pre-registered behavioural subset: `gather_scatter`, `rapid_layering`,

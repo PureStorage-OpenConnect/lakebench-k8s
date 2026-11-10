@@ -47,7 +47,7 @@ Gate and answer checks: [verdict.md](verdict.md). Tuning: [continuous-tuning.md]
 - Trickle: rows the trickle had made available by the window's end, at mean rows per file, capped at the corpus.
 - Own datagen: rows datagen had written one bronze cadence before the window's end, at its mean rate.
 
-AML continuous recall is scored over covered instances: planted cases whose every transaction and participant reached the scored [tick](../glossary.md#tick)'s tables. See [AML spec 8.4](../benchmarks/aml/scoring.md#84-aml-scoring-reported-a-batch-run-without-a-result-fails).
+AML continuous recall is scored over covered instances: planted cases whose every transaction and participant reached the scored [tick](../glossary.md#tick)'s tables. See [AML spec 8.4](../benchmarks/aml/scoring.md#84-aml-scoring-reported-a-run-without-a-result-fails).
 
 ## Freshness
 

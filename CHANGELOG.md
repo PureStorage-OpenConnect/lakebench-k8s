@@ -4,6 +4,12 @@ All notable changes to Lakebench are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Breaking
+
+- **A continuous AML run whose recall was not scored now fails, as a batch run already did.** Before, a continuous run whose covered score did not come back (the score query failed, no completed and committed tick, a tick snapshot unknown, a rule still pending) recorded `financial_scoring.status: not_scored` and still passed, so its answers went unchecked. The `aml_rules` record gate and the continuous score step now fail it with the reason, except when the run had already failed a gate or ended before scoring, where that failure is the one named. No measured number moves. A stored continuous record that passed with `not_scored` re-renders as FAILED with "stored PASSED; recomputed FAILED"; the spec section anchor `#84-aml-scoring-reported-a-batch-run-without-a-result-fails` is now `#84-aml-scoring-reported-a-run-without-a-result-fails`.
+
 ## [1.7.18] - 2026-10-28
 
 ### Fixed
