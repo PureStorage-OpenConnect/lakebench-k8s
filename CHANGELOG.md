@@ -26,6 +26,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Listing a large bucket for its size was slow and silent**: botocore parsed every entry's timestamp, most of the listing's client time, though a size reads only key and size. A size listing now leaves the timestamp unparsed (about 4x the keys per second in an offline benchmark), and the run prints each layer's size and how long the listing took.
 - **A week-long stream driver wrote about 54 GB of logs, 99% of it Spark `TaskSetManager` start and finish lines**; the bronze, silver and gold stream drivers now log that class at WARN, so lost and failed tasks still show.
 
+### Known issues
+
+- **A continuous Customer 360 run on `hive-delta-spark-trino` fails on Spark 4.1.2 and later**, so it is not a validated combination in 1.8.0, as it was not in 1.7.x. The bronze and silver stream drivers die with `NoSuchMethodError` on `ParquetToSparkSchemaConverter`: Delta 4.1.0 was built against Spark 4.1.0, and Spark 4.1.2 added a constructor parameter. Delta batch runs are unaffected. Delta 4.2.0 does not fix it here, because its dependencies carry older Jackson, zstd-jni, snappy-java, RoaringBitmap and aircompressor jars that the dependency server refuses as shadowing Spark's own. Use an Iceberg recipe for continuous runs.
+
 ## [1.7.18] - 2026-10-28
 
 ### Fixed
