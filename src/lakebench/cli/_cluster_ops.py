@@ -306,7 +306,7 @@ class StopOutcome:
     failures: list[str] = field(default_factory=list)
 
 
-# Spark Operator (v2.5.1) applicationState values after which the operator
+# Spark Operator (v2.6.0) applicationState values after which the operator
 # never submits the application again: its retry decision is taken in
 # FAILING and SUCCEEDING, before these. SUBMISSION_FAILED is not here:
 # lakebench submits streams with restartPolicy OnFailure and

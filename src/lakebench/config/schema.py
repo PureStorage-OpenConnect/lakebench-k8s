@@ -649,8 +649,8 @@ class SparkOperatorConfig(ConfigModel):
     """
     namespace: str = "spark-operator"
     """Namespace for the Spark Operator."""
-    # 2.5.1 still does not inject webhook volumes; the SparkApplication template works around it.
-    version: str = "2.5.1"
+    # 2.6.0 still does not inject webhook volumes; the SparkApplication template works around it.
+    version: str = "2.6.0"
     """Chart version a fresh `admin install` uses. v2.x required. An installed operator keeps
     its version."""
 

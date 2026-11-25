@@ -36,7 +36,7 @@ Spark executors put shuffle and spill on per-executor PVCs from the StorageClass
 
 Check id `spark-operator`. Needed when: Always.
 
-Spark jobs are `SparkApplication` resources run by one shared Kubeflow Spark Operator. The check needs the `SparkApplication` CRD, a controller Deployment with a ready replica, and a 2.x chart (2.5.1 is the tested release; 1.x cannot mount the scripts volume). `deploy` adds its namespace to the operator's watch list under the cluster lease; never edit `spark.jobNamespaces` by hand.
+Spark jobs are `SparkApplication` resources run by one shared Kubeflow Spark Operator. The check needs the `SparkApplication` CRD, a controller Deployment with a ready replica, and a 2.x chart (2.6.0 is the tested release; 1.x cannot mount the scripts volume). `deploy` adds its namespace to the operator's watch list under the cluster lease; never edit `spark.jobNamespaces` by hand.
 
 **Fix:** A cluster admin runs `lakebench admin install --component spark-operator <config>` once per cluster. Do not install or upgrade it with a raw `helm` command: the managed path holds the cluster lease and never resets the operator's namespace watch list.
 

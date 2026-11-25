@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - **Every recipe defaults to Spark `apache/spark:4.1.4-python3` (was 4.1.3).** It carries the same Hadoop, Parquet and Jackson as 4.1.3. Pin `images.spark: apache/spark:4.1.3-python3` to keep the old image.
+- **The Spark Operator chart a fresh `admin install` uses moves to 2.6.0 (was 2.5.1).** An installed operator keeps its version; `lakebench admin install` upgrading a 2.5.1 release to 2.6.0 now also sets the webhook leader-election durations the 2.6.0 chart requires. Pin `platform.compute.spark.operator.version: "2.5.1"` to keep the old chart.
 - **The Trino recipes default to Trino 484 (was 483).** 484 ships a different container base image and turns on Parquet selected-position pushdown and column-index filtering by default, so query timings can differ from 483 runs; compare new runs with new runs. Pin `images.trino: trinodb/trino:483` to keep the old image.
 - **The Polaris recipes default to Polaris 1.9.0 and its admin tool (was 1.8.0).** 1.9.0 requires its own JDBC schema version and checks table locations more strictly, so a Polaris Postgres kept from before 1.8 must be redeployed. Pin `images.polaris` and `images.polaris_admin_tool` to 1.8.0 to keep the old release.
 - **Default observability images move to Prometheus v3.16.0 (was v3.15.0), Grafana 13.3.2 (was 13.2.3) and Pushgateway v1.11.5 (was v1.11.4).** Run records name the image each run used; pin the old tags in `observability.*_image` to keep them.

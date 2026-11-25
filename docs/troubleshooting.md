@@ -428,7 +428,7 @@ scripts are not found at the expected path inside the container.
 Spark Operator v2.x line, and puts its volumes in the driver and executor
 pod templates (see [Internals](development.md#spark-operator) for why).
 
-**Fix:** use Kubeflow Spark Operator v2.x (2.5.1 is the default), installed
+**Fix:** use Kubeflow Spark Operator v2.x (2.6.0 is the default), installed
 with `lakebench admin install --component spark-operator`.
 
 ```bash

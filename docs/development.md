@@ -662,11 +662,14 @@ estimate.**
 
 - It carries forward only the keys the stored release has. A value a newer
   chart added renders empty, and the operator can crash-loop on it. The 2.4.0
-  to 2.5.1 upgrade did, on an empty `--metrics-job-submit-latency-buckets`.
+  to 2.5.1 upgrade did, on an empty `--metrics-job-submit-latency-buckets`;
+  2.6.0 adds `webhook.leaderElection.{leaseDuration,renewDeadline,retryPeriod}`
+  the same way.
 - Every `--reuse-values` upgrade that pins a version must set such values.
 - `src/lakebench/modules/pipeline_engines/spark/operator.py:SparkOperatorManager`
-  does this in `_reuse_values_backfill` (the latency buckets when a version is
-  pinned, and the controller `/tmp` size) and in `_watch_list_pin` for
+  does this in `_reuse_values_backfill` (the latency buckets and webhook
+  leader-election durations when a version is pinned, and the controller
+  `/tmp` size) and in `_watch_list_pin` for
   watch-list upgrades.
 - Helm's `--set` parser splits on unescaped commas, even when argv is a Python
   list. A comma inside a value is written `\,`

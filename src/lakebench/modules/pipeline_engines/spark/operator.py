@@ -245,13 +245,35 @@ class SparkOperatorManager:
     # end with ,)`, so every comma must be backslash-escaped.
     _JOB_SUBMIT_LATENCY_BUCKETS_DEFAULT = r"0.5\,1\,2\,4\,8\,16\,32\,64\,128\,256"
 
+    # The 2.6.0 webhook template renders ``--leader-election-lease-duration``,
+    # ``--renew-deadline`` and ``--retry-period`` straight from
+    # ``webhook.leaderElection.*``; the 2.5.1 chart has only ``enable`` there.
+    # A ``--reuse-values`` upgrade of a 2.5.1 release leaves them empty, and
+    # the webhook parses each as a duration. These are the 2.6.0 chart's own
+    # defaults.
+    _WEBHOOK_LEADER_ELECTION_DEFAULTS = (
+        ("leaseDuration", "15s"),
+        ("renewDeadline", "10s"),
+        ("retryPeriod", "2s"),
+    )
+
+    def _chart_value_backfill(self) -> list[str]:
+        """``--set`` args for chart values a stored older release lacks."""
+        args = [
+            "--set",
+            f"prometheus.metrics.jobSubmitLatencyBuckets={self._JOB_SUBMIT_LATENCY_BUCKETS_DEFAULT}",
+        ]
+        for key, value in self._WEBHOOK_LEADER_ELECTION_DEFAULTS:
+            args += ["--set", f"webhook.leaderElection.{key}={value}"]
+        return args
+
     def _reuse_values_backfill(
         self, version: str | None, tmp_size: str = DEFAULT_CONTROLLER_TMP_SIZE
     ) -> list[str]:
         """``--set`` args for an admin ``--reuse-values`` upgrade of the release.
 
-        The latency buckets are only needed when the upgrade pins a version
-        (a jump from a pre-2.5.0 release). The controller /tmp size is set
+        The backfilled chart values are only needed when the upgrade pins a
+        version (a jump from a pre-2.5.0 or pre-2.6.0 release). The controller /tmp size is set
         every time: a release installed before lakebench sized it has no
         ``controller.volumes`` in its stored values, so ``--reuse-values``
         would keep the chart's 1Gi (see operator_scratch). The watch-list
@@ -260,11 +282,7 @@ class SparkOperatorManager:
         """
         args: list[str] = []
         if version:
-            args += [
-                "--set",
-                "prometheus.metrics.jobSubmitLatencyBuckets="
-                f"{self._JOB_SUBMIT_LATENCY_BUCKETS_DEFAULT}",
-            ]
+            args += self._chart_value_backfill()
         # "" means keep the stored /tmp volume (an unbounded one) untouched.
         return args + (controller_tmp_helm_set_args(tmp_size) if tmp_size else [])
 
@@ -311,12 +329,7 @@ class SparkOperatorManager:
                 "upgrade that could move the shared operator to another chart"
             )
             return None
-        return [
-            "--version",
-            pin,
-            "--set",
-            f"prometheus.metrics.jobSubmitLatencyBuckets={self._JOB_SUBMIT_LATENCY_BUCKETS_DEFAULT}",
-        ]
+        return ["--version", pin, *self._chart_value_backfill()]
 
     def __init__(
         self,

@@ -120,7 +120,7 @@ platform:
   #                                  # runs `lakebench admin install --component
   #                                  # spark-operator` once per cluster.
   #       namespace: spark-operator
-  #       version: "2.5.1"           # Chart a fresh admin install uses
+  #       version: "2.6.0"           # Chart a fresh admin install uses
   #
   #     ## Per-executor sizing (cores, memory, overhead, scratch PVC) is fixed
   #     ## in the job profiles, proven at 1 TB+ scale.

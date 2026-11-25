@@ -294,7 +294,7 @@ platform:
     spark:
       operator:
         namespace: spark-operator
-        version: "2.5.1"
+        version: "2.6.0"
 
       # Each job takes its driver and executor sizing from its built-in job
       # profile. The v1.6 driver and executor blocks are refused (they sized
@@ -589,7 +589,7 @@ Scratch PVCs for Spark shuffle data. Only needed with Portworx or similar CSI.
 |---|---|---|---|---|
 | `platform.compute.spark.operator.install` | boolean | `false` | advanced | Refused when `true`: deploy never installs the shared operator; a cluster admin runs `lakebench admin install --component spark-operator`. `false` is accepted and does nothing. |
 | `platform.compute.spark.operator.namespace` | string | `spark-operator` | advanced | Namespace for the Spark Operator. |
-| `platform.compute.spark.operator.version` | string | `2.5.1` | advanced | Chart version a fresh `admin install` uses. v2.x required. An installed operator keeps its version. |
+| `platform.compute.spark.operator.version` | string | `2.6.0` | advanced | Chart version a fresh `admin install` uses. v2.x required. An installed operator keeps its version. |
 | `platform.compute.spark.bronze_executors` | integer or null | `null` | advanced | Override the bronze stage's executor count (1 or more; above 28 is kept with a note on API server load): bronze-verify in batch mode, bronze-ingest in continuous mode. Null = auto (from scale in batch, from the offered load in continuous). |
 | `platform.compute.spark.silver_executors` | integer or null | `null` | advanced | Override the silver stage's executor count (1 or more; above 28 is kept with a note on API server load): silver-build in batch mode, silver-stream in continuous mode. Null = auto (from scale in batch, from the offered load in continuous). |
 | `platform.compute.spark.gold_executors` | integer or null | `null` | advanced | Override the gold stage's executor count (1 or more; above 28 is kept with a note on API server load): gold-finalize in batch mode, gold-refresh in continuous mode. Null = auto from scale. |

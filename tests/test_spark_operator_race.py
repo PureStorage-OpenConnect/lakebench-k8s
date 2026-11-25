@@ -127,6 +127,26 @@ class TestJobSubmitLatencyBucketsBackfill:
         assert any("jobSubmitLatencyBuckets=" in s for s in sets), (
             f"pinned-version upgrade must backfill jobSubmitLatencyBuckets, got {cmd}"
         )
+        for key, value in (
+            ("leaseDuration", "15s"),
+            ("renewDeadline", "10s"),
+            ("retryPeriod", "2s"),
+        ):
+            assert f"webhook.leaderElection.{key}={value}" in sets, (
+                f"pinned-version upgrade must backfill webhook.leaderElection.{key}, got {cmd}"
+            )
+
+    def test_admin_upgrade_backfills_webhook_leader_election_only_when_pinned(self):
+        """The 2.6.0 webhook template renders three leader-election durations
+        that a 2.5.1 release's stored values lack."""
+        mgr = SparkOperatorManager(version="2.6.0")
+
+        pinned = mgr._reuse_values_backfill("2.6.0", tmp_size="")
+        assert "webhook.leaderElection.leaseDuration=15s" in pinned
+        assert "webhook.leaderElection.renewDeadline=10s" in pinned
+        assert "webhook.leaderElection.retryPeriod=2s" in pinned
+
+        assert mgr._reuse_values_backfill(None, tmp_size="") == []
 
 
 class TestLostUpdateRace:

@@ -159,7 +159,7 @@ Defaults come from `src/lakebench/config/schema.py` and
 | Component | Default | Accepted | Set by |
 |---|---|---|---|
 | Apache Spark | `apache/spark:4.1.4-python3` on every recipe | Any 3.5.x, 4.0.x or 4.1.x image with a `-python3` tag. Delta needs 4.x. 4.2 and other minors are refused at load. | `images.spark` |
-| Kubeflow Spark Operator | 2.5.1 (Helm chart `spark-operator/spark-operator`, namespace `spark-operator`) | v2.x. v1.x is not supported. | `platform.compute.spark.operator.version` (fresh install only) |
+| Kubeflow Spark Operator | 2.6.0 (Helm chart `spark-operator/spark-operator`, namespace `spark-operator`) | v2.x. v1.x is not supported. | `platform.compute.spark.operator.version` (fresh install only) |
 | Apache Iceberg | 1.12.0; 1.10.1 on a Java 11 Spark 3.5 image; 1.10.1 in local mode | See [Spark + Table Format Version Matrix](#spark--table-format-version-matrix) | `architecture.table_format.iceberg.version` |
 | Delta Lake | `auto`: 4.0.0 on Spark 4.0, 4.1.0 on Spark 4.1 | Only the version matching the Spark minor | `architecture.table_format.delta.version` |
 | Hadoop AWS | 3.3.4 on Spark 3.5, 3.4.1 on 4.0, 3.4.2 on 4.1 | Fixed by Spark minor | Not configurable |

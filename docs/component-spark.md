@@ -42,7 +42,7 @@ platform:
     spark:
       operator:
         namespace: "spark-operator"  # Where the operator runs
-        version: "2.5.1"            # Chart a fresh admin install uses; must be v2.x
+        version: "2.6.0"            # Chart a fresh admin install uses; must be v2.x
 ```
 
 ## Version and image
