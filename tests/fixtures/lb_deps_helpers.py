@@ -105,7 +105,9 @@ elif args[0] == "install":
     os.makedirs(os.path.join(t, "duckdb"), exist_ok=True)
     open(os.path.join(t, "duckdb", "__init__.py"), "w").write(
         "class _R:\n    def fetchone(self):\n        return ['linux_amd64']\n"
-        "def sql(q):\n    return _R()\n")
+        "class _Rel:\n    pass  # DuckDB 2.0: sql() results have no fetchone\n"
+        "def sql(q):\n    return _Rel()\n"
+        "def execute(q):\n    return _R()\n")
 """
 
 

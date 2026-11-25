@@ -685,7 +685,7 @@ What `lb-deps` is and when it resolves again: see [Dependency server](#dependenc
 | `architecture.query_engine.duckdb.cores` | integer | `2` | advanced | DuckDB CPU cores. |
 | `architecture.query_engine.duckdb.memory` | string | `4g` | advanced | DuckDB pod memory. |
 | `architecture.query_engine.duckdb.catalog_name` | string | `lakehouse` | advanced | Iceberg catalog name for DuckDB. |
-| `architecture.query_engine.duckdb.version` | string | `1.5.6` | advanced | DuckDB version installed at deploy time. Keep it pinned: an unpinned install takes whatever is current, so two runs weeks apart can query with different engines. |
+| `architecture.query_engine.duckdb.version` | string | `2.0.1` | advanced | DuckDB version installed at deploy time. Keep it pinned: an unpinned install takes whatever is current, so two runs weeks apart can query with different engines. |
 
 ### Architecture -- Pipeline
 
