@@ -99,20 +99,21 @@ class UnityDeployer:
             from kubernetes import client as k8s_client
 
             ensure_unity_encryption_key(k8s_client.CoreV1Api(), self.config, namespace)
+
+            # The image runs as uid 100 and its files are mode 550, so on
+            # OpenShift the pod needs the anyuid SCC, on its own ServiceAccount
+            # so no Spark pod is affected. The grant comes before the pod exists: a pod's
+            # SCC is chosen when it is created, so a late grant leaves it stuck.
+            # A failed grant stops here.
+            if self.context.get("openshift_mode"):
+                ensure_scc_rolebinding(
+                    k8s_client.RbacAuthorizationV1Api(), namespace, "lakebench-unity", "anyuid"
+                )
             for template_name in self.TEMPLATES:
                 yaml_content = self.renderer.render(template_name, self.context)
                 for doc in yaml.safe_load_all(yaml_content):
                     if doc:
                         self.k8s.apply_manifest(doc, namespace=namespace)
-
-            # The image runs as uid 100 and its files are mode 550, so on
-            # OpenShift the pod needs the anyuid SCC, on its own ServiceAccount
-            # so no Spark pod is affected. A failed grant stops here: the pod
-            # would only be admission-rejected later.
-            if self.context.get("openshift_mode"):
-                ensure_scc_rolebinding(
-                    k8s_client.RbacAuthorizationV1Api(), namespace, "lakebench-unity", "anyuid"
-                )
 
             # Step 3: Wait for Unity deployment to be ready
             result = wait_for_deployment_ready(

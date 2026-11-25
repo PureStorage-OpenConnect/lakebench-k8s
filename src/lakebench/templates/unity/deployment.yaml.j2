@@ -40,6 +40,16 @@ spec:
               mountPath: /config-src
             - name: config
               mountPath: /config-dst
+        # 0.8.0 will not start on a database with no Unity schema. The upstream
+        # Helm chart runs the same step in an init container; it takes a lock on
+        # PostgreSQL and is a no-op once the schema is current.
+        - name: upgrade-schema
+          image: {{ unity_image }}
+          imagePullPolicy: {{ image_pull_policy }}
+          command: ["./bin/start-uc-server", "--upgrade-schema"]
+          volumeMounts:
+            - name: config
+              mountPath: /home/unitycatalog/etc/conf
       containers:
         - name: unity
           image: {{ unity_image }}

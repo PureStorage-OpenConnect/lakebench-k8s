@@ -236,6 +236,48 @@ def test_unity_runs_as_its_own_account_with_the_key_from_a_secret(renderer, open
     assert sa["kind"] == "ServiceAccount" and sa["metadata"]["name"] == "lakebench-unity"
 
 
+def test_unity_creates_its_schema_before_the_server_starts(renderer):
+    """0.8.0 refuses a database with no Unity schema; the init step creates it."""
+    spec = yaml.safe_load(renderer.render("unity/deployment.yaml.j2", _ctx()))["spec"]["template"][
+        "spec"
+    ]
+    inits = {c["name"]: c for c in spec["initContainers"]}
+    assert [c["name"] for c in spec["initContainers"]] == ["copy-config", "upgrade-schema"]
+    assert inits["upgrade-schema"]["command"] == ["./bin/start-uc-server", "--upgrade-schema"]
+    mounts = {m["name"]: m["mountPath"] for m in inits["upgrade-schema"]["volumeMounts"]}
+    assert mounts["config"] == "/home/unitycatalog/etc/conf"
+
+
+def test_anyuid_is_granted_before_the_pod_is_created(monkeypatch, renderer):
+    """A pod's SCC is chosen at creation, so a late grant leaves it stuck on restricted-v2."""
+    from unittest.mock import MagicMock
+
+    from lakebench.modules.catalogs.unity import deployer as dep
+
+    events: list[str] = []
+    cfg = MagicMock()
+    cfg.get_namespace.return_value = "ns"
+    cfg.architecture.catalog.type.value = "unity"
+    engine = MagicMock(dry_run=False, config=cfg, renderer=renderer)
+    engine.context = _ctx(openshift=True)
+    engine.k8s.apply_manifest.side_effect = lambda doc, namespace: events.append(
+        f"apply:{doc['kind']}"
+    )
+    monkeypatch.setattr(dep, "ensure_unity_encryption_key", lambda *a, **k: "k")
+    monkeypatch.setattr(
+        dep, "ensure_scc_rolebinding", lambda *a, **k: events.append(f"scc:{a[2]}:{a[3]}")
+    )
+    monkeypatch.setattr(dep, "wait_for_deployment_ready", lambda *a, **k: MagicMock(status=None))
+    d = dep.UnityDeployer(engine)
+    monkeypatch.setattr(d, "_create_unity_db", lambda ns: None)
+    try:
+        d.deploy()
+    except Exception:  # only the order of the first calls matters here
+        pass
+    assert events[0] == "scc:lakebench-unity:anyuid"
+    assert "apply:Deployment" in events
+
+
 # --- the bootstrap Job, run against a fake curl -------------------------------
 
 _FAKE_CURL = r"""#!/bin/sh
