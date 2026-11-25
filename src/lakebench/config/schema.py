@@ -393,9 +393,9 @@ class ImagesConfig(ConfigModel):
     AML as successive 24-month periods of the same bank, Customer360 as successive
     time slices.
     """
-    spark: str = "apache/spark:4.1.3-python3"
+    spark: str = "apache/spark:4.1.4-python3"
     """Spark runtime image. Unset: the image of the config's recipe (or of the recipe its
-    components name): `4.1.3-python3` on every recipe; `4.0.2-python3` instead when the
+    components name): `4.1.4-python3` on every recipe; `4.0.2-python3` instead when the
     config writes a table format version Spark 4.1 cannot run (Delta 4.0.0).
     """
     postgres: str = "postgres:18"  # Tested with 17 and 18

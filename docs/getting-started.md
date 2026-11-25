@@ -141,7 +141,7 @@ recipe: polaris-iceberg-spark-trino
 ## Container images. Set these to your registry's copies; tags only, no digests.
 # images:
 #   datagen: "docker.io/sillidata/lb-datagen:latest"
-#   spark: "apache/spark:4.1.3-python3"
+#   spark: "apache/spark:4.1.4-python3"
 
 # ...
 

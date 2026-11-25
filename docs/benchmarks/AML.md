@@ -79,13 +79,13 @@ it lists; every other valid combination is unverified.
 
 | Recipe | Query access path | Spark image | Notes |
 |---|---|---|---|
-| hive-iceberg-spark-trino (`default`) | catalog | 4.1.3 | |
-| polaris-iceberg-spark-trino | catalog | 4.1.3 | |
+| hive-iceberg-spark-trino (`default`) | catalog | 4.1.4 | |
+| polaris-iceberg-spark-trino | catalog | 4.1.4 | |
 | hive/polaris-iceberg-spark-{thrift,duckdb,none} | -- | -- | refused at load: the financial workload requires a Trino query engine to score recall and precision |
 | hive-delta-spark-{trino,thrift,none} | -- | -- | refused at load: the AML stage scripts and DDL are Iceberg-only |
 
 - The pipeline engine is Spark in every recipe. Every recipe uses
-  `apache/spark:4.1.3-python3`; a config that sets `images.spark` runs that
+  `apache/spark:4.1.4-python3`; a config that sets `images.spark` runs that
   image.
 - The release matrix's AML rows: batch
   hive-iceberg-spark-trino at scale 1 and 10, batch
