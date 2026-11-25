@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - **Every recipe defaults to Spark `apache/spark:4.1.4-python3` (was 4.1.3).** It carries the same Hadoop, Parquet and Jackson as 4.1.3. Pin `images.spark: apache/spark:4.1.3-python3` to keep the old image.
+- **The Polaris recipes default to Polaris 1.9.0 and its admin tool (was 1.8.0).** 1.9.0 requires its own JDBC schema version and checks table locations more strictly, so a Polaris Postgres kept from before 1.8 must be redeployed. Pin `images.polaris` and `images.polaris_admin_tool` to 1.8.0 to keep the old release.
 - **Default observability images move to Prometheus v3.16.0 (was v3.15.0), Grafana 13.3.2 (was 13.2.3) and Pushgateway v1.11.5 (was v1.11.4).** Run records name the image each run used; pin the old tags in `observability.*_image` to keep them.
 
 ## [1.7.18] - 2026-10-28

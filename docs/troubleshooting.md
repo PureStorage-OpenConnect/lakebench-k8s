@@ -611,8 +611,8 @@ If you pinned an older one, update both images:
 
 ```yaml
 images:
-  polaris: "apache/polaris:1.8.0"
-  polaris_admin_tool: "apache/polaris-admin-tool:1.8.0"
+  polaris: "apache/polaris:1.9.0"
+  polaris_admin_tool: "apache/polaris-admin-tool:1.9.0"
 ```
 
 The STS skip is per catalog: the bootstrap Job creates the catalog with

@@ -19,7 +19,7 @@ Reference: Apache Polaris REST catalog: config keys, version limits, sizing and 
 
 | Component | Minimum | Default | Why the minimum |
 |---|---|---|---|
-| Apache Polaris | 1.3.0-incubating | 1.8.0 | 1.1.0 and 1.2.0 attempt STS even when told not to. |
+| Apache Polaris | 1.3.0-incubating | 1.9.0 | 1.1.0 and 1.2.0 attempt STS even when told not to. |
 | Trino | 454 | 483 | 454 added `iceberg.rest-catalog.oauth2.scope`. |
 
 1.6.0, 1.7.0 and 1.8.0 each passed the full AML continuous pipeline on a cluster with Spark and Trino 483. 1.3.0 to 1.5.x are accepted but not tested.
