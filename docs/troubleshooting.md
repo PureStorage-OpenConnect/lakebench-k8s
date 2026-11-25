@@ -366,7 +366,7 @@ Code: `src/lakebench/cli/_interrupt.py:CLEANUP_DEADLINE_S`.
 - The Spark Operator runs spark-submit inside its controller pod.
   spark-submit resolves `spark.jars.packages` into `/tmp/.ivy2`.
 - The controller's root filesystem is read-only, so `/tmp` is the chart's
-  `tmp` emptyDir, which chart 2.5.1 caps at 1Gi.
+  `tmp` emptyDir, which charts 2.5.1 and 2.6.0 cap at 1Gi.
 - One Spark line's Iceberg or Delta runtime, hadoop-aws and AWS SDK bundle
   come to about 1.2 GB.
 - The kubelet evicts the controller (`Usage of EmptyDir volume "tmp"
@@ -634,7 +634,7 @@ with `manifest unknown`.
 Apache incubator at 1.4.0, so 1.4.0 and later (the default 1.8.0 among them)
 have no `-incubating` suffix, and 1.3.0 exists only with it.
 
-**Fix:** pin `apache/polaris:1.3.0-incubating`, or use the default 1.8.0.
+**Fix:** pin `apache/polaris:1.3.0-incubating`, or use the default 1.9.0.
 
 Code: `src/lakebench/config/schema.py:ImagesConfig`.
 

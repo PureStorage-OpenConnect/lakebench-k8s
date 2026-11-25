@@ -1,8 +1,8 @@
 # Recipe: hive-delta-spark-thrift
 #
 # Hive Metastore + Delta Lake + Spark pipeline + Spark Thrift Server.
-# Uses Delta Lake 4.0.0 as the table format instead of Iceberg.
-# Delta 4.0.0 requires Spark 4.0.x -- do not use with Spark 3.5.x.
+# Uses Delta Lake 4.1.0 as the table format instead of Iceberg.
+# Delta 4.1.0 requires Spark 4.1.x -- do not use with Spark 3.5.x.
 #
 # Deploys: namespace, S3 secrets, PostgreSQL, Hive Metastore (Stackable),
 #          Spark RBAC, Spark Thrift Server.
@@ -11,8 +11,8 @@ name: hive-delta-thrift
 recipe: hive-delta-spark-thrift
 
 images:
-  spark: apache/spark:4.0.2-python3
-  postgres: postgres:17
+  spark: apache/spark:4.1.4-python3
+  postgres: postgres:18
   pull_policy: Always
 
 platform:
@@ -45,7 +45,7 @@ architecture:
   table_format:
     type: delta
     delta:
-      version: "4.0.0"          # requires Spark 4.0.x
+      version: "4.1.0"          # requires Spark 4.1.x
 
   pipeline:
     mode: batch

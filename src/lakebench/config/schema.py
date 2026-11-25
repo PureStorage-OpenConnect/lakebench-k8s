@@ -1361,7 +1361,7 @@ class DuckDBConfig(ConfigModel):
     # Pinned, not floating: a bare `pip install duckdb` lets two runs weeks
     # apart compare different engines and report the difference as a result.
     # Local run-to-run spread is 0.9%, so the noise floor would not show it.
-    version: str = "1.5.6"
+    version: str = "2.0.1"
     """DuckDB version installed at deploy time. Keep it pinned: an unpinned install takes
     whatever is current, so two runs weeks apart can query with different engines.
     """
