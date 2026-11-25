@@ -637,6 +637,13 @@ LAYER_ROWS_UNMEASURED = "layer_rows_unmeasured"
 #: not by the system (invariant 6; ``limits.bound`` carries the same).
 RULE_CAPS = "rule_caps"
 
+#: ``financial_scoring.reason`` of a continuous run whose scorer did not run
+#: because the run had already failed a gate, and the start of the reason of
+#: one that ended (an error, its namespace gone) before scoring. Both follow
+#: a failure the verdict already names, so ``aml_rules`` adds none for them.
+NOT_SCORED_RUN_FAILED = "the run failed its gates"
+NOT_SCORED_ENDED_EARLY = "the run ended before scoring"
+
 #: The batch stage job that measures each layer.
 _BATCH_LAYER_JOBS: tuple[tuple[str, str], ...] = (
     ("bronze", "bronze-verify"),
@@ -763,8 +770,8 @@ def _layer_rows_gate(metrics: PipelineMetrics) -> _GateResult:
 
 def _rule_rows(metrics: Any) -> list[Any] | None:
     """The scored tick's rule status rows: what the covered scorer read
-    (``financial_scoring.covered.rules``), else the drain tick's logged
-    status. None when neither is recorded."""
+    (``financial_scoring.covered.rules``), else the logged status of the
+    last completed and committed tick. None when neither is recorded."""
     scoring = getattr(metrics, "financial_scoring", None)
     covered = scoring.get("covered") if isinstance(scoring, Mapping) else None
     rows = covered.get("rules") if isinstance(covered, Mapping) else None
@@ -775,8 +782,8 @@ def scored_rule_status(metrics: Any) -> tuple[set[str], dict[str, str], dict[str
     """Continuous AML: ``(ran, skipped, errored)`` from the detection status
     the covered scorer read (``financial_scoring.covered.rules``), the status
     of the tick whose alerts were scored; when scoring did not run, from the
-    drain tick's logged status (``continuous.ticks``). None when neither is
-    recorded.
+    logged status of the last completed and committed tick
+    (``continuous.ticks``). None when neither is recorded.
 
     A rule that alerted on an earlier tick but skipped or failed on the
     scored one did not produce the scored alerts. Mode-excluded rules are
@@ -881,6 +888,12 @@ def _aml_rules_gate(metrics: PipelineMetrics) -> _GateResult:
     record with no scored status and no logged tick rule status takes the
     rules from the per-rule time-to-detect lines (rules that alerted on some
     tick), with a warning that the scored rule set is not recorded.
+
+    Both modes fail a ``financial_scoring`` that reads ``not_scored``:
+    recall and false positives are the AML result, and a run whose answers
+    went unchecked is not a pass. A continuous not_scored that only follows
+    an earlier failure (``NOT_SCORED_RUN_FAILED``, ``NOT_SCORED_ENDED_EARLY``)
+    adds no reason. A record with no ``financial_scoring`` is not judged on it.
     """
     from lakebench.benchmark.aml_queries import RULE_TARGETS
 
@@ -929,13 +942,12 @@ def _aml_rules_gate(metrics: PipelineMetrics) -> _GateResult:
             missing = sorted(expected - executed - set(skipped) - set(errors))
             if missing:
                 res.reasons.append(f"expected rules did not run: {', '.join(missing)}")
-    if mode == "batch":
-        scoring = getattr(metrics, "financial_scoring", None)
-        if isinstance(scoring, Mapping) and scoring.get("status") == "not_scored":
-            # Recall and false positives are the AML result; a run whose
-            # answers went unchecked is not a pass.
-            why = str(scoring.get("reason") or "no reason recorded")
+    scoring = getattr(metrics, "financial_scoring", None)
+    if isinstance(scoring, Mapping) and scoring.get("status") == "not_scored":
+        why = str(scoring.get("reason") or "no reason recorded")
+        if not why.startswith((NOT_SCORED_RUN_FAILED, NOT_SCORED_ENDED_EARLY)):
             res.reasons.append(f"AML scoring did not produce a result: {why}")
+    if mode == "batch":
         total = scoring.get("total_alerts") if isinstance(scoring, Mapping) else None
         if total is not None:
             if int(total) == 0:

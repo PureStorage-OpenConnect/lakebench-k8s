@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Any
 
 from lakebench.cli._helpers import console, print_info, print_success, print_warning
+from lakebench.metrics.verdict import NOT_SCORED_RUN_FAILED
 
 #: The covered-mode table names, in tick-record terms.
 COVERED_OPTIONS = (
@@ -118,8 +119,8 @@ def score_financial_via_queries(
     *covered* is None, tables read at their current snapshot. Returns the
     financial_scoring record; a query that fails on the engine returns
     ``not_scored`` with the engine's error as its reason. None only on an
-    unexpected failure. Best effort: a scoring failure never fails a
-    pipeline that already succeeded.
+    unexpected failure. Never raises: the verdict's ``aml_rules`` gate fails
+    a run whose record reads not_scored, in either mode.
     """
     try:
         from lakebench.aml import scoring_queries as sq
@@ -203,7 +204,7 @@ def continuous_scoring(
     the last completed tick inside the window, or ``not_scored`` with the
     reason."""
     if run_failed:
-        return not_scored("the run failed its gates")
+        return not_scored(NOT_SCORED_RUN_FAILED)
     if tick is None:
         return not_scored(tick_reason)
     summary = score_financial_via_queries(cfg, run_id, covered=tick, timeout=timeout)

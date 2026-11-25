@@ -1,6 +1,6 @@
 # AML benchmark: metrics
 
-See also: continuous metrics in [8.2](continuous-metrics.md#82-continuous); scoring in [8.4](scoring.md#84-aml-scoring-reported-a-batch-run-without-a-result-fails); TM operations in [8.5](tm-operations.md#85-tm-operations).
+See also: continuous metrics in [8.2](continuous-metrics.md#82-continuous); scoring in [8.4](scoring.md#84-aml-scoring-reported-a-run-without-a-result-fails); TM operations in [8.5](tm-operations.md#85-tm-operations).
 
 ## 8. Metrics
 

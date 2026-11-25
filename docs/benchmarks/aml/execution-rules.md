@@ -143,5 +143,5 @@ They are not tuned to any result.
   count.
 - Scoring matches planted payments against `related_txn_ids`, so a cut alert
   can miss planted payments past the cut.
-  [8.4](scoring.md#84-aml-scoring-reported-a-batch-run-without-a-result-fails)
+  [8.4](scoring.md#84-aml-scoring-reported-a-run-without-a-result-fails)
   says how a bounded recall is labelled.

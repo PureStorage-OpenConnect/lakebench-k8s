@@ -116,7 +116,7 @@ A reconciliation checks, and sizes any unexplained difference in:
 Detection table:
 
 - Recall reads "uncalibrated, in-sample" unless a completed registered look names the run. Random-control chance sits beside it.
-- Continuous: recall over covered instances with coverage beside it, and chance and off-target over them too ([AML spec 8.4](../benchmarks/aml/scoring.md#84-aml-scoring-reported-a-batch-run-without-a-result-fails)); otherwise why recall was not scored. Never plain "recall".
+- Continuous: recall over covered instances with coverage beside it, and chance and off-target over them too ([AML spec 8.4](../benchmarks/aml/scoring.md#84-aml-scoring-reported-a-run-without-a-result-fails)); otherwise why recall was not scored. Never plain "recall".
 - Total alerts and off-target rate cover only rules that ran, labelled BOUNDED BY when a rule was skipped on a cap. Funnel totals carry the same label. Counts after the per-customer cap (escalated, alert cases, SARs filed) carry that cap when it held alerts back.
 - A per-reason-code table when recorded; otherwise the producer's status or "reason codes not recorded".
 - Leakage reads "not measured in this run": the AML fidelity gate (`scripts/aml_gate.py`) runs outside `lakebench run`.

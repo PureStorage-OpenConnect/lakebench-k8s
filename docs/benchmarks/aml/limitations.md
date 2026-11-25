@@ -34,7 +34,7 @@
     one per entity over the corpus.
   - Continuous results are not comparable with batch.
 - **Continuous recall is `recall_covered`**
-  ([8.4](scoring.md#84-aml-scoring-reported-a-batch-run-without-a-result-fails)),
+  ([8.4](scoring.md#84-aml-scoring-reported-a-run-without-a-result-fails)),
   not batch `recall`; no published record carries one yet.
 - **Continuous results are never checked across runs**: alerts depend on
   when ticks ran, so a comparison including one is at best NOT ESTABLISHED.

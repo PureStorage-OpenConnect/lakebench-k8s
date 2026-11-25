@@ -2832,6 +2832,7 @@ def _settle_financial_scoring(cfg, collector, pipeline_success: bool, abort) -> 
     error) reads not_scored, and a run that failed a check after it was
     scored (the query engine pods) does not keep its score."""
     from lakebench.cli._aml_post import not_scored
+    from lakebench.metrics.verdict import NOT_SCORED_ENDED_EARLY, NOT_SCORED_RUN_FAILED
 
     run = collector.current_run
     if run is None or cfg.architecture.workload.schema_type.value != "financial":
@@ -2840,10 +2841,10 @@ def _settle_financial_scoring(cfg, collector, pipeline_success: bool, abort) -> 
     if fs is None:
         why = (abort or {}).get("reason") if abort else None
         run.financial_scoring = not_scored(
-            f"the run ended before scoring ({why})" if why else "the run ended before scoring"
+            f"{NOT_SCORED_ENDED_EARLY} ({why})" if why else NOT_SCORED_ENDED_EARLY
         )
     elif not pipeline_success and fs.get("status") == "scored":
-        run.financial_scoring = not_scored("the run failed its gates")
+        run.financial_scoring = not_scored(NOT_SCORED_RUN_FAILED)
 
 
 def record_gold_tick_records(run_id, collector, *, kept_log):
@@ -4749,7 +4750,9 @@ def _run_sustained(
 
         # Recall over what the last completed tick inside the window saw,
         # with the streams stopped and every gate decided, so a run that
-        # failed one reads not_scored. Best effort: never fails the run.
+        # failed one reads not_scored. A run that had passed so far and
+        # reads not_scored fails here, with the reason the verdict's
+        # aml_rules gate gives, as a batch run does.
         if is_financial:
             from lakebench.cli._aml_post import continuous_scoring
 
@@ -4767,7 +4770,15 @@ def _run_sustained(
                 run_failed=not pipeline_success,
             )
             if _fs.get("status") == "not_scored":
-                print_warning(f"Financial scoring: not scored ({_fs.get('reason')})")
+                if pipeline_success:
+                    problem = "AML scoring did not produce a result: " + str(
+                        _fs.get("reason") or "no reason recorded"
+                    )
+                    print_error(problem)
+                    _record_failure(collector, problem)
+                    pipeline_success = False
+                else:
+                    print_warning(f"Financial scoring: not scored ({_fs.get('reason')})")
             if collector.current_run is not None:
                 collector.current_run.financial_scoring = _fs
             # Time-travel reads of the snapshots the ticks recorded: after
