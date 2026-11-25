@@ -17,11 +17,11 @@ name: polaris-iceberg-trino
 recipe: polaris-iceberg-spark-trino
 
 images:
-  spark: apache/spark:4.0.2-python3
-  postgres: postgres:17
-  polaris: apache/polaris:1.6.0
-  polaris_admin_tool: apache/polaris-admin-tool:1.6.0
-  trino: trinodb/trino:483
+  spark: apache/spark:4.1.4-python3
+  postgres: postgres:18
+  polaris: apache/polaris:1.9.0
+  polaris_admin_tool: apache/polaris-admin-tool:1.9.0
+  trino: trinodb/trino:484
   pull_policy: Always
 
 platform:

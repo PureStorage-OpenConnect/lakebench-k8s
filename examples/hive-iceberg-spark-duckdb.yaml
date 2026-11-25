@@ -14,8 +14,8 @@ name: hive-iceberg-duckdb
 recipe: hive-iceberg-spark-duckdb
 
 images:
-  spark: apache/spark:4.1.1-python3
-  postgres: postgres:17
+  spark: apache/spark:4.1.4-python3
+  postgres: postgres:18
   duckdb: python:3.11-slim
   pull_policy: Always
 

@@ -245,10 +245,10 @@ name: my-lakehouse
 # registries or custom builds.
 images:
   datagen: docker.io/sillidata/lb-datagen:latest
-  spark: apache/spark:4.1.1-python3       # the recipe's default
-  postgres: postgres:17
-  polaris: apache/polaris:1.6.0
-  trino: trinodb/trino:483
+  spark: apache/spark:4.1.4-python3       # the recipe's default
+  postgres: postgres:18
+  polaris: apache/polaris:1.9.0
+  trino: trinodb/trino:484
   pull_policy: Always                 # Always | IfNotPresent | Never
 
 # ---------------------------------------------------------------------------
