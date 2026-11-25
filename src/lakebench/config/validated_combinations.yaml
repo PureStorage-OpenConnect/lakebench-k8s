@@ -15,4 +15,87 @@
 #     table_format_version: 1.11.0   # experiment.architecture.table_format.version
 #     runs: [20261105-011500-abcdef]
 validated:
-
+  - workload: customer360
+    recipe: hive-iceberg-spark-trino
+    mode: batch
+    spark: "4.1"
+    table_format_version: 1.12.0
+    runs: [20261124-230357-260fc7]
+  - workload: customer360
+    recipe: polaris-iceberg-spark-trino
+    mode: batch
+    spark: "4.1"
+    table_format_version: 1.12.0
+    runs: [20261124-231852-611e53]
+  - workload: customer360
+    recipe: hive-delta-spark-trino
+    mode: batch
+    spark: "4.1"
+    table_format_version: 4.1.0
+    runs: [20261124-231832-c23f0d]
+  - workload: customer360
+    recipe: hive-delta-spark-thrift
+    mode: batch
+    spark: "4.1"
+    table_format_version: 4.1.0
+    runs: [20261124-235820-c0f190]
+  - workload: customer360
+    recipe: hive-iceberg-spark-thrift
+    mode: batch
+    spark: "4.1"
+    table_format_version: 1.12.0
+    runs: [20261124-231823-fbbcea]
+  - workload: customer360
+    recipe: polaris-iceberg-spark-thrift
+    mode: batch
+    spark: "4.1"
+    table_format_version: 1.12.0
+    runs: [20261124-233853-f6cd0a]
+  - workload: customer360
+    recipe: hive-iceberg-spark-duckdb
+    mode: batch
+    spark: "4.1"
+    table_format_version: 1.12.0
+    runs: [20261124-231803-e7988f]
+  - workload: customer360
+    recipe: polaris-iceberg-spark-duckdb
+    mode: batch
+    spark: "4.1"
+    table_format_version: 1.12.0
+    runs: [20261124-233926-e2aa37]
+  - workload: customer360
+    recipe: hive-iceberg-spark-none
+    mode: batch
+    spark: "4.1"
+    table_format_version: 1.12.0
+    runs: [20261124-233857-315f6c]
+  - workload: customer360
+    recipe: hive-iceberg-spark-trino
+    mode: continuous
+    spark: "4.1"
+    table_format_version: 1.12.0
+    runs: [20261125-001228-81f021]
+  - workload: financial
+    recipe: hive-iceberg-spark-trino
+    mode: batch
+    spark: "4.1"
+    table_format_version: 1.12.0
+    runs: [20261125-001420-df9ff3]
+  - workload: financial
+    recipe: polaris-iceberg-spark-trino
+    mode: batch
+    spark: "4.1"
+    table_format_version: 1.12.0
+    runs: [20261125-001447-819385]
+  - workload: financial
+    recipe: hive-iceberg-spark-trino
+    mode: continuous
+    spark: "4.1"
+    table_format_version: 1.12.0
+    runs: [20261125-014531-0ef754]
+  - workload: financial
+    recipe: polaris-iceberg-spark-trino
+    mode: continuous
+    spark: "4.1"
+    table_format_version: 1.12.0
+    runs: [20261125-010152-e620ee]
