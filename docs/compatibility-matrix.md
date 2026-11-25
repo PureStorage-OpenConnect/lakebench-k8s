@@ -167,7 +167,7 @@ Defaults come from `src/lakebench/config/schema.py` and
 | Stackable operators (commons, secret, listener, hive) | SDP 25.7.0, from `oci://oci.stackable.tech/sdp-charts` | An installed SDP keeps its version | `architecture.catalog.hive.operator.version` (fresh install only) |
 | Apache Polaris | `apache/polaris:1.9.0`, `apache/polaris-admin-tool:1.9.0` | 1.6.0, 1.7.0, 1.8.0 and 1.9.0 are validated; see [Polaris](component-polaris.md#version-and-image) | `images.polaris`, `images.polaris_admin_tool` |
 | Trino | `trinodb/trino:484` | 454 or later with Polaris | `images.trino` |
-| DuckDB | 1.5.6, pip-installed on `python:3.11-slim` (wheel resolved by `lb-deps`) | Iceberg only | `architecture.query_engine.duckdb.version`, `images.duckdb` |
+| DuckDB | 2.0.1, pip-installed on `python:3.11-slim` (wheel resolved by `lb-deps`) | Iceberg only | `architecture.query_engine.duckdb.version`, `images.duckdb` |
 | PostgreSQL | `postgres:18` | Tested with 17 and 18 | `images.postgres` |
 | Prometheus | `quay.io/prometheus/prometheus:v3.16.0` | Per deployment, in its namespace | `observability.prometheus_image` |
 | Grafana | `docker.io/grafana/grafana:13.3.2` | Per deployment, in its namespace | `observability.grafana_image` |

@@ -762,7 +762,7 @@ def resolve_py_reference(req: dict[str, Any], st_set: str) -> None:
 
 _PLATFORM_PROBE = (
     "import sys; sys.path.insert(0, sys.argv[1]); import duckdb; "
-    "print(duckdb.sql('PRAGMA platform').fetchone()[0])"
+    "print(duckdb.execute('PRAGMA platform').fetchone()[0])"
 )
 
 
