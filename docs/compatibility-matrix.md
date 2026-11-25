@@ -169,9 +169,9 @@ Defaults come from `src/lakebench/config/schema.py` and
 | Trino | `trinodb/trino:483` | 454 or later with Polaris | `images.trino` |
 | DuckDB | 1.5.6, pip-installed on `python:3.11-slim` (wheel resolved by `lb-deps`) | Iceberg only | `architecture.query_engine.duckdb.version`, `images.duckdb` |
 | PostgreSQL | `postgres:18` | Tested with 17 and 18 | `images.postgres` |
-| Prometheus | `quay.io/prometheus/prometheus:v3.15.0` | Per deployment, in its namespace | `observability.prometheus_image` |
-| Grafana | `docker.io/grafana/grafana:13.2.3` | Per deployment, in its namespace | `observability.grafana_image` |
-| Pushgateway | `prom/pushgateway:v1.11.4` | Per deployment, in its namespace | `observability.pushgateway_image` |
+| Prometheus | `quay.io/prometheus/prometheus:v3.16.0` | Per deployment, in its namespace | `observability.prometheus_image` |
+| Grafana | `docker.io/grafana/grafana:13.3.2` | Per deployment, in its namespace | `observability.grafana_image` |
+| Pushgateway | `prom/pushgateway:v1.11.5` | Per deployment, in its namespace | `observability.pushgateway_image` |
 
 The deployment's dependency server (`lb-deps`) resolves the Iceberg or Delta
 runtime, Hadoop AWS and DuckDB jars once at deploy.

@@ -810,11 +810,11 @@ Fully-qualified table names (`namespace.table`). The catalog prefix is added at 
 | `observability.grafana_route` | boolean | `true` | advanced | OpenShift only: create a TLS Route to Grafana so it has a URL without a port-forward. Grafana is behind its login; Prometheus and the Pushgateway are never exposed. Ignored on other clusters. Removed with the namespace. |
 | `observability.retention` | string | `7d` | advanced | Prometheus data retention. |
 | `observability.storage` | string | `10Gi` | advanced | Prometheus PVC size. |
-| `observability.prometheus_image` | string | `quay.io/prometheus/prometheus:v3.15.0` | advanced | Prometheus image. Tag-pinned; override with a digest for reproducibility. |
-| `observability.grafana_image` | string | `docker.io/grafana/grafana:13.2.3` | advanced | Grafana image. Tag-pinned; override with a digest for reproducibility. |
+| `observability.prometheus_image` | string | `quay.io/prometheus/prometheus:v3.16.0` | advanced | Prometheus image. Tag-pinned; override with a digest for reproducibility. |
+| `observability.grafana_image` | string | `docker.io/grafana/grafana:13.3.2` | advanced | Grafana image. Tag-pinned; override with a digest for reproducibility. |
 | `observability.prometheus_storage_class` | string | `""` | advanced | StorageClass of the Prometheus PVC; empty uses the cluster default. |
 | `observability.pushgateway_enabled` | boolean | `true` | advanced | Deploy a Prometheus Pushgateway for Spark job metrics. A live view only; ``metrics.json`` stays the record. |
-| `observability.pushgateway_image` | string | `prom/pushgateway:v1.11.4` | advanced | Pushgateway image. |
+| `observability.pushgateway_image` | string | `prom/pushgateway:v1.11.5` | advanced | Pushgateway image. |
 | `observability.pushgateway_storage` | string | `1Gi` | advanced | Pushgateway persistent volume size. |
 | `observability.pushgateway_storage_class` | string | `px-csi-scratch` | advanced | StorageClass of the Pushgateway volume. |
 
