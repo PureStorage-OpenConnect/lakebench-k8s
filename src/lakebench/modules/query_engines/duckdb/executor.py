@@ -103,10 +103,11 @@ class DuckDBExecutor(PodExecutor):
         default DuckDB then reads data with no credentials and gets HTTP 403."""
         if self.catalog_type != "unity":
             return ""
+        # Leads with "; ": SESSION_SETTINGS ends on a statement with no separator.
         return (
-            f"conn.execute(\"ATTACH '{self.catalog_name}' AS {self.catalog_name} "
+            f"; conn.execute(\"ATTACH '{self.catalog_name}' AS {self.catalog_name} "
             f"(TYPE iceberg, ENDPOINT '{self.catalog_uri}', AUTHORIZATION_TYPE 'none', "
-            "ACCESS_DELEGATION_MODE 'none')\"); "
+            "ACCESS_DELEGATION_MODE 'none')\")"
         )
 
     def _build_python_script(self, sql: str, timeout: int | None = None) -> str:

@@ -185,6 +185,17 @@ def test_duckdb_attaches_unity_with_credential_delegation_off():
     assert ex.adapt_query(sql) == sql
 
 
+@pytest.mark.parametrize("catalog_type", ["hive", "polaris", "unity"])
+def test_duckdb_script_is_valid_python_for_every_catalog(catalog_type):
+    """The script runs in the pod as one `python -c`; a bad splice fails every query."""
+    import ast
+
+    uri = "http://lakebench-unity.ns.svc.cluster.local:8080" + REST_URI_TAIL
+    ex = _duckdb(catalog_type=catalog_type, catalog_uri=uri if catalog_type == "unity" else "")
+    for timeout in (None, 60):
+        ast.parse(ex._build_python_script("SELECT 1", timeout=timeout))
+
+
 @pytest.mark.parametrize("catalog_type", ["hive", "polaris"])
 def test_duckdb_still_scans_a_path_for_the_other_catalogs(catalog_type):
     ex = _duckdb(catalog_type=catalog_type)
