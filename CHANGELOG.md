@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [1.8.0] - Unreleased
 
+### Breaking
+
+- **A continuous AML gold tick's `probe` phase no longer scans silver.transactions, so it is seconds instead of growing with the corpus; compare probe and tick totals with new runs only.** The newest ingest time detection saw (data freshness) is taken from the rows each tick already reads for its position and carried across ticks, with the same value as before. On a 7-day run the probe had reached 6,054 s of a 7,038 s tick.
+- **A continuous run's bucket sizes are listed after the streams stop instead of at window close while they still write**, so a size now includes what gold and silver wrote between the two, and no longer a varying part of what they wrote during a listing that took over an hour on a 7-day run.
+
 ### Changed
 
 - **Every recipe defaults to Spark `apache/spark:4.1.4-python3` (was 4.1.3).** It carries the same Hadoop, Parquet and Jackson as 4.1.3. Pin `images.spark: apache/spark:4.1.3-python3` to keep the old image.
@@ -13,6 +18,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **The Trino recipes default to Trino 484 (was 483).** 484 ships a different container base image and turns on Parquet selected-position pushdown and column-index filtering by default, so query timings can differ from 483 runs; compare new runs with new runs. Pin `images.trino: trinodb/trino:483` to keep the old image.
 - **The Polaris recipes default to Polaris 1.9.0 and its admin tool (was 1.8.0).** 1.9.0 requires its own JDBC schema version and checks table locations more strictly, so a Polaris Postgres kept from before 1.8 must be redeployed. Pin `images.polaris` and `images.polaris_admin_tool` to 1.8.0 to keep the old release.
 - **Default observability images move to Prometheus v3.16.0 (was v3.15.0), Grafana 13.3.2 (was 13.2.3) and Pushgateway v1.11.5 (was v1.11.4).** Run records name the image each run used; pin the old tags in `observability.*_image` to keep them.
+
+### Fixed
+
+- **A long continuous run failed its gate for streams that had run, or stopped before scoring**, because each stream's kept driver log was read whole into memory when the window closed, and a week's gold log (tens of GB) did not fit; the gate then reported gold as having processed nothing. Only the log's harness lines are now read, as a stream, the seam with the pod log is found on the kept log's end, and a log that cannot be read is named in the run's failure reasons.
+- **Listing a large bucket for its size was slow and silent**: botocore parsed every entry's timestamp, most of the listing's client time, though a size reads only key and size. A size listing now leaves the timestamp unparsed (about 4x the keys per second in an offline benchmark), and the run prints each layer's size and how long the listing took.
+- **A week-long stream driver wrote about 54 GB of logs, 99% of it Spark `TaskSetManager` start and finish lines**; the bronze, silver and gold stream drivers now log that class at WARN, so lost and failed tasks still show.
 
 ## [1.7.18] - 2026-10-28
 

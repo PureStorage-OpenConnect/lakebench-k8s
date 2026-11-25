@@ -23,7 +23,7 @@ import time
 from datetime import datetime
 
 from bronze_verify_financial import PACS_PREFIX, pacs008_schema
-from common import arrival_time, env, log, log_landing, stream_batch_lines
+from common import arrival_time, env, log, log_landing, quiet_task_logs, stream_batch_lines
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import StructType
@@ -113,6 +113,7 @@ def _started(progress) -> float:
 
 def main() -> None:
     spark = SparkSession.builder.appName("lb-bronze-ingest-financial").getOrCreate()
+    quiet_task_logs(spark)
     spark.conf.set("spark.sql.session.timeZone", "UTC")
 
     log("=" * 60)

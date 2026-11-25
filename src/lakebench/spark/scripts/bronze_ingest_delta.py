@@ -41,6 +41,7 @@ from common import (
     log,
     log_landing,
     pipeline_table,
+    quiet_task_logs,
     refuse_fresh_checkpoint_over_data,
     replay_possible,
     set_utc_session,
@@ -126,6 +127,7 @@ def main() -> None:
     table_name, table_location = bronze_target()
 
     spark = SparkSession.builder.appName("lb-bronze-ingest-delta").getOrCreate()
+    quiet_task_logs(spark)
     set_utc_session(spark)
 
     log("=" * 60)

@@ -1403,6 +1403,22 @@ def set_utc_session(spark):
     spark.conf.set("spark.sql.session.timeZone", "UTC")
 
 
+def quiet_task_logs(spark):
+    """Raise the driver's ``TaskSetManager`` logger to WARN.
+
+    At INFO it writes a line as each task starts and another as it finishes,
+    which is nearly all of a long-running stream driver's log. Lost and
+    failed tasks are logged at WARN and ERROR, so they still show.
+    """
+    try:
+        jvm = spark._jvm  # type: ignore[attr-defined]
+        jvm.org.apache.logging.log4j.core.config.Configurator.setLevel(
+            "org.apache.spark.scheduler.TaskSetManager", jvm.org.apache.logging.log4j.Level.WARN
+        )
+    except Exception as e:  # noqa: BLE001
+        log(f"[startup] TaskSetManager log level left as configured: {one_line(e)}")
+
+
 def data_clock_date(df, ts_col="event_timestamp"):
     """Latest event date in ``df`` (UTC), or None when it has no timestamps.
 

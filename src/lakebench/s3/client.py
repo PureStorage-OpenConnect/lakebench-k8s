@@ -10,6 +10,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import boto3
+import botocore.session
 from botocore.config import Config as BotoConfig
 from botocore.exceptions import ClientError, EndpointConnectionError, NoCredentialsError
 
@@ -198,6 +199,8 @@ class S3Client:
         elif not verify_ssl:
             client_kwargs["verify"] = False
 
+        self._client_kwargs = client_kwargs
+        self._lister: Any = None
         try:
             self._client = boto3.client("s3", **client_kwargs)
             self._init_error: str | None = None
@@ -216,6 +219,21 @@ class S3Client:
         client init does not have to chase every ``_client`` accessor.
         """
         return self._client
+
+    def _listing_client(self) -> Any:
+        """A client for size listings: it leaves each entry's
+        ``LastModified`` as the string the response carries. Parsing that
+        timestamp is most of the client's cost of listing a large bucket,
+        and a size listing reads only ``Key`` and ``Size``."""
+        if self._lister is None:
+            session = botocore.session.get_session()
+            session.get_component("response_parser_factory").set_parser_defaults(
+                timestamp_parser=str
+            )
+            self._lister = boto3.session.Session(botocore_session=session).client(
+                "s3", **self._client_kwargs
+            )
+        return self._lister
 
     def _check_client(self) -> None:
         """Verify that the boto client initialized successfully.
@@ -389,7 +407,7 @@ class S3Client:
         total_bytes = 0
 
         try:
-            for obj in iter_user_objects(self._client, bucket_name, prefix):
+            for obj in iter_user_objects(self._listing_client(), bucket_name, prefix):
                 if exclude_prefix and obj.get("Key", "").startswith(exclude_prefix):
                     continue
                 total_objects += 1

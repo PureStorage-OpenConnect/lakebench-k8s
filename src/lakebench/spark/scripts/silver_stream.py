@@ -58,6 +58,7 @@ from common import (
     ensure_column,
     env,
     log,
+    quiet_task_logs,
     refuse_fresh_checkpoint_over_data,
     replay_possible,
     resolve_data_clock,
@@ -156,6 +157,7 @@ def main() -> None:
     silver_tbl = f"{catalog}.{env('LB_SILVER_TABLE', 'silver.customer_interactions_enriched')}"
 
     spark = SparkSession.builder.appName("lb-silver-stream").getOrCreate()
+    quiet_task_logs(spark)
     set_utc_session(spark)
 
     log("=" * 60)

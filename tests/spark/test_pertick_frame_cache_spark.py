@@ -119,7 +119,7 @@ def _run(warehouse, jars):
     def _tick(inc, upto, seen, run_id):
         txns = _write_silver(upto)
         _entities_written(upto)
-        cut, position = gr.tick_position(txns, seen)
+        cut, position, _newest = gr.tick_position(txns, seen)
         inc.begin_tick(cut, rules)
         gf.run_detection_rules(
             spark,
@@ -167,7 +167,7 @@ def _run(warehouse, jars):
         # from its planner, to check containment before the rules commit.
         txns2 = _write_silver(5)
         _entities_written(5)
-        cut, position = gr.tick_position(txns2, seen)
+        cut, position, _newest = gr.tick_position(txns2, seen)
         inc_on.begin_tick(cut, rules)
 
         def _params_of(rid):
