@@ -500,7 +500,7 @@ def _all_error_text(exc: BaseException) -> str:
             "architecture": {
                 "workload": {"datagen": {"seed": _SEED}},
                 "catalog": {"type": "unity"},
-                "table_format": {"type": "iceberg"},
+                "table_format": {"type": "delta"},
             }
         },
     ],

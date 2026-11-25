@@ -161,6 +161,7 @@ CATEGORY1_OBJECTS: tuple[Cat1Entry, ...] = (
     *_named("core_v1", "services", "unity", "lakebench-unity"),
     *_named("batch_v1", "jobs", "unity", "lakebench-unity-bootstrap"),
     *_named("core_v1", "configmaps", "unity", "lakebench-unity"),
+    *_named("core_v1", "serviceaccounts", "unity", "lakebench-unity"),
     # PostgreSQL (its claims by exact name: the claim template has no labels).
     *_named("apps_v1", "statefulsets", "postgres", "lakebench-postgres"),
     *_named("core_v1", "services", "postgres", "lakebench-postgres"),
@@ -188,8 +189,8 @@ CATEGORY1_OBJECTS: tuple[Cat1Entry, ...] = (
     *_named("core_v1", "serviceaccounts", "rbac", "lakebench-spark-runner"),
     *_named("rbac_v1", "roles", "rbac", "lakebench-spark-runner"),
     *_named("rbac_v1", "rolebindings", "rbac", "lakebench-spark-runner"),
-    # The rbac step keeps the three DB and Polaris client Secrets while the
-    # Postgres PVC survives, because they belong to the data in it.
+    # The rbac step keeps the three DB, Polaris client and Unity encryption Secrets
+    # while the Postgres PVC survives, because they belong to the data in it.
     *_named(
         "core_v1",
         "secrets",
@@ -199,6 +200,7 @@ CATEGORY1_OBJECTS: tuple[Cat1Entry, ...] = (
         "lakebench-ca-certificate",
         "lakebench-polaris-db",
         "lakebench-polaris-client",
+        "lakebench-unity-encryption",
     ),
     # The category1 step: objects no component step deleted. The
     # deletes do not wait; a claim still mounted by a terminating pod is held

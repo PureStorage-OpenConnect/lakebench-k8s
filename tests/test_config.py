@@ -27,7 +27,7 @@ class TestComponentValidation:
     @pytest.mark.parametrize(
         ("catalog", "fmt", "loc"),
         [
-            ("unity", "iceberg", ("architecture",)),
+            ("unity", "delta", ("architecture",)),
             ("polaris", "delta", ("architecture",)),
             ("hive", "hudi", ("architecture", "table_format", "type")),
         ],

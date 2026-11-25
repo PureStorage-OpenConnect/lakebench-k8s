@@ -71,11 +71,14 @@ class DuckDBExecutor(PodExecutor):
         table_format: str = "iceberg",
         catalog_type: str = "hive",
         kube_context: str | None = None,
+        catalog_uri: str = "",
     ):
         self.namespace = namespace
         self.catalog_name = catalog_name
         self.table_format = table_format
         self.catalog_type = catalog_type
+        # Iceberg REST endpoint a Unity session attaches (empty for the others).
+        self.catalog_uri = catalog_uri
         self.s3_endpoint = s3_endpoint
         self.s3_region = s3_region
         self.s3_path_style = s3_path_style
@@ -91,6 +94,20 @@ class DuckDBExecutor(PodExecutor):
 
     def engine_name(self) -> str:
         return "duckdb"
+
+    def _attach_catalog(self) -> str:
+        """Python that attaches the Unity catalog under its configured name, so a
+        query's ``catalog.namespace.table`` resolves through the catalog and no
+        table path is guessed. Unity places tables at generated paths. Credential
+        delegation is off: Unity vends the endpoint and no keys, and with the
+        default DuckDB then reads data with no credentials and gets HTTP 403."""
+        if self.catalog_type != "unity":
+            return ""
+        return (
+            f"conn.execute(\"ATTACH '{self.catalog_name}' AS {self.catalog_name} "
+            f"(TYPE iceberg, ENDPOINT '{self.catalog_uri}', AUTHORIZATION_TYPE 'none', "
+            "ACCESS_DELEGATION_MODE 'none')\"); "
+        )
 
     def _build_python_script(self, sql: str, timeout: int | None = None) -> str:
         """Build a Python one-liner that executes SQL via duckdb.
@@ -122,6 +139,7 @@ class DuckDBExecutor(PodExecutor):
             "conn.execute(\"SET s3_secret_access_key='\" + os.environ['AWS_SECRET_ACCESS_KEY'] + \"'\"); "
             "conn.execute('SET unsafe_enable_version_guessing = true'); "
             f"{SESSION_SETTINGS}"
+            f"{self._attach_catalog()}"
         )
         # A real multi-line script (passed via ``python -c`` as one argv, so the
         # newlines are preserved). Count the bytes this query reads from S3: the
@@ -250,7 +268,8 @@ class DuckDBExecutor(PodExecutor):
 
     def adapt_query(self, sql: str) -> str:
         """Rewrite Trino SQL to DuckDB dialect."""
-        for layer, fq_name in self.table_names.items():
+        # A Unity session has the catalog attached, so table names stay as written.
+        for layer, fq_name in {} if self.catalog_type == "unity" else self.table_names.items():
             bucket = self.s3_buckets.get(layer, "")
             if not bucket or not fq_name:
                 continue

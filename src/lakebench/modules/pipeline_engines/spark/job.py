@@ -2534,47 +2534,26 @@ class SparkJobManager:
         # Catalog-specific config -- varies by table format AND catalog type
         if table_format == "delta":
             # Delta Lake catalog configuration
-            if catalog_type == "unity":
-                unity_port = cfg.architecture.catalog.unity.port
-                # UCSingleCatalog adds /api/2.1/unity-catalog internally --
-                # pass the base URL only.
-                unity_uri = (
-                    f"http://lakebench-unity.{self.namespace}.svc.cluster.local:{unity_port}"
-                )
-                spark_conf.update(
-                    {
-                        # Named catalog for Unity table registration
-                        f"spark.sql.catalog.{catalog_name}": "io.unitycatalog.spark.UCSingleCatalog",
-                        f"spark.sql.catalog.{catalog_name}.uri": unity_uri,
-                        f"spark.sql.catalog.{catalog_name}.token": "",
-                        # Delta also requires DeltaCatalog on spark_catalog
-                        # for EXTERNAL table writes (CREATE TABLE ... USING DELTA)
-                        "spark.sql.catalog.spark_catalog": "org.apache.spark.sql.delta.catalog.DeltaCatalog",
-                    }
-                )
-            else:
-                # Delta + Hive Metastore
-                # DeltaCatalog is a CatalogExtension -- must override spark_catalog
-                # (not a named catalog) so Spark wires up the Hive delegate correctly.
-                hive_uri = (
-                    f"thrift://lakebench-hive-metastore.{self.namespace}.svc.cluster.local:9083"
-                )
-                spark_conf.update(
-                    {
-                        "spark.sql.catalog.spark_catalog": "org.apache.spark.sql.delta.catalog.DeltaCatalog",
-                        # Delta's metadata-only MIN/MAX
-                        # rewrite throws ClassCastException (LocalDate ->
-                        # java.sql.Date) on date partition columns.
-                        # gold_incremental reads max(interaction_date) inside
-                        # a broad except, so if that read hit the crash it
-                        # would silently turn an incremental run into a full
-                        # recompute.
-                        "spark.databricks.delta.optimizeMetadataQuery.enabled": "false",
-                        "spark.sql.catalogImplementation": "hive",
-                        "spark.hadoop.hive.metastore.uris": hive_uri,
-                        "spark.sql.warehouse.dir": f"s3a://{warehouse_bucket}/warehouse/",
-                    }
-                )
+            # Delta + Hive Metastore
+            # DeltaCatalog is a CatalogExtension -- must override spark_catalog
+            # (not a named catalog) so Spark wires up the Hive delegate correctly.
+            hive_uri = f"thrift://lakebench-hive-metastore.{self.namespace}.svc.cluster.local:9083"
+            spark_conf.update(
+                {
+                    "spark.sql.catalog.spark_catalog": "org.apache.spark.sql.delta.catalog.DeltaCatalog",
+                    # Delta's metadata-only MIN/MAX
+                    # rewrite throws ClassCastException (LocalDate ->
+                    # java.sql.Date) on date partition columns.
+                    # gold_incremental reads max(interaction_date) inside
+                    # a broad except, so if that read hit the crash it
+                    # would silently turn an incremental run into a full
+                    # recompute.
+                    "spark.databricks.delta.optimizeMetadataQuery.enabled": "false",
+                    "spark.sql.catalogImplementation": "hive",
+                    "spark.hadoop.hive.metastore.uris": hive_uri,
+                    "spark.sql.warehouse.dir": f"s3a://{warehouse_bucket}/warehouse/",
+                }
+            )
         elif catalog_type == "polaris":
             # Iceberg + Polaris REST catalog
             polaris_port = cfg.architecture.catalog.polaris.port
@@ -2608,19 +2587,30 @@ class SparkJobManager:
                 polaris_conf[f"spark.sql.catalog.{catalog_name}.rest.http-client.type"] = "apache"
             spark_conf.update(polaris_conf)
         elif catalog_type == "unity":
-            # Iceberg + Unity Catalog (uses UCSingleCatalog for read+write)
-            # Unity OSS Iceberg REST only supports GET -- table creation
-            # must go via Unity's native API, which UCSingleCatalog handles.
-            # UCSingleCatalog adds /api/2.1/unity-catalog internally.
+            # Iceberg + Unity Catalog's Iceberg REST API. Unity runs with
+            # authorization off and vends no keys (endpoint-only), so the catalog
+            # carries the static S3 credentials, as with Polaris.
             unity_port = cfg.architecture.catalog.unity.port
-            unity_uri = f"http://lakebench-unity.{self.namespace}.svc.cluster.local:{unity_port}"
-            spark_conf.update(
-                {
-                    f"spark.sql.catalog.{catalog_name}": "io.unitycatalog.spark.UCSingleCatalog",
-                    f"spark.sql.catalog.{catalog_name}.uri": unity_uri,
-                    f"spark.sql.catalog.{catalog_name}.token": "",
-                }
+            unity_uri = (
+                f"http://lakebench-unity.{self.namespace}"
+                f".svc.cluster.local:{unity_port}/api/2.1/unity-catalog/iceberg"
             )
+            unity_conf = {
+                f"spark.sql.catalog.{catalog_name}": "org.apache.iceberg.spark.SparkCatalog",
+                f"spark.sql.catalog.{catalog_name}.catalog-impl": "org.apache.iceberg.rest.RESTCatalog",
+                f"spark.sql.catalog.{catalog_name}.uri": unity_uri,
+                f"spark.sql.catalog.{catalog_name}.warehouse": catalog_name,
+                f"spark.sql.catalog.{catalog_name}.io-impl": "org.apache.iceberg.aws.s3.S3FileIO",
+                f"spark.sql.catalog.{catalog_name}.s3.endpoint": s3.endpoint,
+                f"spark.sql.catalog.{catalog_name}.s3.path-style-access": str(
+                    s3.path_style
+                ).lower(),
+                f"spark.sql.catalog.{catalog_name}.s3.access-key-id": s3.access_key,
+                f"spark.sql.catalog.{catalog_name}.s3.secret-access-key": s3.secret_key,
+            }
+            if spark_major >= 4:
+                unity_conf[f"spark.sql.catalog.{catalog_name}.rest.http-client.type"] = "apache"
+            spark_conf.update(unity_conf)
         else:
             # Iceberg + Hive Metastore (default)
             spark_conf.update(

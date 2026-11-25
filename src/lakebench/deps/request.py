@@ -124,7 +124,6 @@ def jar_coordinates(cfg: LakebenchConfig) -> list[str]:
     image = cfg.images.spark
     scala_suffix, hadoop_version, aws_sdk_version = _spark_compat(image)
     spark_major = _parse_spark_major(image)
-    catalog_type = cfg.architecture.catalog.type.value
 
     if cfg.architecture.table_format.type.value == "delta":
         packages = [
@@ -141,11 +140,6 @@ def jar_coordinates(cfg: LakebenchConfig) -> list[str]:
         ]
     if spark_major < 4:
         packages.append(f"com.amazonaws:aws-java-sdk-bundle:{aws_sdk_version}")
-    # Unity is not in _SUPPORTED_COMBINATIONS, so this branch is dead on
-    # every supported path; kept for parity with the code it replaces.
-    if catalog_type == "unity":
-        unity_version = cfg.architecture.catalog.unity.spark_connector_version
-        packages.append(f"io.unitycatalog:unitycatalog-spark{scala_suffix}:{unity_version}")
     return packages
 
 
