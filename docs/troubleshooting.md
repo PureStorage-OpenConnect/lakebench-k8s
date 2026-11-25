@@ -42,8 +42,7 @@ catalog=..., table_format=..., engine=..., query_engine=...`, followed by a
 `Why:` line.
 
 **Cause:** the four components cannot produce correct results together
-(DuckDB with Delta, Polaris with Delta, and every Unity combination among
-them), so Lakebench refuses them. The `Why:` line gives the reason and a
+(DuckDB with Delta, Polaris with Delta and Unity with Delta among them), so Lakebench refuses them. The `Why:` line gives the reason and a
 `Closest supported:` line names the nearest working combination. The
 [Compatibility Matrix](compatibility-matrix.md#excluded-combinations) lists
 every exclusion.

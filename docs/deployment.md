@@ -127,7 +127,10 @@ step, including the wait for the cluster lease.
    account; the PostgreSQL step does the same for `lakebench-postgres`. A
    refused grant fails the step.
 9. **Unity Catalog**: Skipped unless `architecture.catalog.type` is
-   `unity`. No shipped recipe uses Unity.
+   `unity`. Creates the encryption-key Secret, the ServiceAccount (with the
+   `anyuid` SCC on OpenShift), the server, and a bootstrap Job that stores the
+   object store keys, registers the layer buckets and creates the catalog and
+   schemas.
 10. **Spark Operator**: Checks that the shared Spark Operator runs and
     watches the namespace.
     - If it does not, deploy adds the namespace to `spark.jobNamespaces`
@@ -286,8 +289,8 @@ Destroy is irreversible. Flags and exit codes: [destroy](cli-reference.md#destro
 7. **Observability**: Deletes this deployment's kubelet-metrics
    ClusterRoleBinding. Step 12 deletes the stack itself.
 8. **Query engine**: Removes Trino, Spark Thrift Server or DuckDB.
-9. **Catalog**: Removes the HiveCluster or Polaris deployment (or a Unity
-   Catalog deployment if the config selected `unity`; no recipe does).
+9. **Catalog**: Removes the HiveCluster, the Polaris deployment or the Unity
+   Catalog deployment, whichever the config selected.
 10. **PostgreSQL**: Removes the StatefulSet, the Service and the data PVC
     (`data-lakebench-postgres-<n>`, found by name), also when
     `create_namespace: false` keeps the namespace.

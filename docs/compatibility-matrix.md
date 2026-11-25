@@ -46,6 +46,10 @@ engine combination is refused at load with the reason.
 | `polaris-iceberg-spark-none` | Polaris | Iceberg | Spark | None |
 | `polaris-iceberg-spark-thrift` | Polaris | Iceberg | Spark | Spark Thrift |
 | `polaris-iceberg-spark-trino` | Polaris | Iceberg | Spark | Trino |
+| `unity-iceberg-spark-duckdb` | Unity | Iceberg | Spark | DuckDB |
+| `unity-iceberg-spark-none` | Unity | Iceberg | Spark | None |
+| `unity-iceberg-spark-thrift` | Unity | Iceberg | Spark | Spark Thrift |
+| `unity-iceberg-spark-trino` | Unity | Iceberg | Spark | Trino |
 
 <!-- END GENERATED: recipe-components -->
 
@@ -117,13 +121,17 @@ The table below is generated from the code.
 | `polaris-iceberg-spark-none` | unverified [1] | unverified [1] | unsupported | unsupported |
 | `polaris-iceberg-spark-thrift` | unverified [2] | unverified [1] | unsupported | unsupported |
 | `polaris-iceberg-spark-trino` | unverified [2] | unverified [1] | unverified [2] | unverified [2] |
+| `unity-iceberg-spark-duckdb` | unverified [1] | unverified [1] | unsupported | unsupported |
+| `unity-iceberg-spark-none` | unverified [1] | unverified [1] | unsupported | unsupported |
+| `unity-iceberg-spark-thrift` | unverified [1] | unverified [1] | unsupported | unsupported |
+| `unity-iceberg-spark-trino` | unverified [1] | unverified [1] | unverified [1] | unverified [1] |
 
 - [1] unverified: not in this release's validation matrix.
 - [2] unverified: in this release's validation matrix; no validation run is listed yet.
 - **unsupported**, refused at config load: AML (financial) on `hive-delta-spark-trino`. The financial (AML) workload supports table_format iceberg, not delta. Its stage scripts and table DDL are written for iceberg only, so this combination would not run the workload it names. Use an iceberg recipe (for example recipe: polaris-iceberg-spark-trino), or with no recipe set architecture.table_format.type to iceberg.
-- **unsupported**, refused at config load: AML (financial) on `hive-iceberg-spark-duckdb`, `polaris-iceberg-spark-duckdb`. the financial workload scores recall and precision with SQL on Trino, so it needs query_engine trino, not duckdb.
-- **unsupported**, refused at config load: AML (financial) on `hive-delta-spark-none`, `hive-iceberg-spark-none`, `polaris-iceberg-spark-none`. the financial workload scores recall and precision with SQL on Trino, so it needs query_engine trino, not none.
-- **unsupported**, refused at config load: AML (financial) on `hive-delta-spark-thrift`, `hive-iceberg-spark-thrift`, `polaris-iceberg-spark-thrift`. the financial workload scores recall and precision with SQL on Trino, so it needs query_engine trino, not spark-thrift.
+- **unsupported**, refused at config load: AML (financial) on `hive-iceberg-spark-duckdb`, `polaris-iceberg-spark-duckdb`, `unity-iceberg-spark-duckdb`. the financial workload scores recall and precision with SQL on Trino, so it needs query_engine trino, not duckdb.
+- **unsupported**, refused at config load: AML (financial) on `hive-delta-spark-none`, `hive-iceberg-spark-none`, `polaris-iceberg-spark-none`, `unity-iceberg-spark-none`. the financial workload scores recall and precision with SQL on Trino, so it needs query_engine trino, not none.
+- **unsupported**, refused at config load: AML (financial) on `hive-delta-spark-thrift`, `hive-iceberg-spark-thrift`, `polaris-iceberg-spark-thrift`, `unity-iceberg-spark-thrift`. the financial workload scores recall and precision with SQL on Trino, so it needs query_engine trino, not spark-thrift.
 - Any catalog, table format and query engine combination that is not a recipe above is refused at config load for every workload.
 - A supported cell names the Spark minor and table format version its validation runs used; the same cell on any other Spark minor or format version is unverified. Spark 3.5 is unverified and gets no v1.7 features.
 - AML (financial) continuous: AML continuous runs detection rules W2, W3, W4, W5, W6, W17 each tick and records W1, W7, W8 as not run (from 1.7.1; earlier records name the rules they ran). W4 raises one alert per entity per week, and W5 screens payments as they arrive, with no rescreen of earlier payments when a list version is published. Its results depend on when detection ran relative to arrival, so two continuous runs cannot show the same results.
@@ -142,12 +150,11 @@ All of these are refused at config load.
 | **AML (financial) + Delta** | The AML stage scripts and table DDL write Iceberg tables only. |
 | **Polaris + Delta** | Polaris is an Iceberg-native REST catalog. Delta requires Hive. |
 | **Delta + DuckDB** | DuckDB's `delta` extension uses `delta-kernel-rs`, which bypasses the `httpfs` S3 settings and asks AWS IMDS (169.254.169.254) for credentials. It hangs on non-AWS Kubernetes. |
-| **Unity (any format, any engine)** | The schema accepts `unity`, but no Unity combination is in the supported list. See below. |
+| **Unity + Delta** | Unity is Iceberg only here. See below. |
 
-Why Unity is excluded:
+Why Unity with Delta is excluded:
 
-- OSS Unity Catalog 0.4.0's Iceberg REST API is read-only.
-- `UCSingleCatalog` 0.4.0 calls `generateTemporaryTableCredentials` (STS) even for EXTERNAL Delta tables. Object stores without STS (FlashBlade) cannot serve it.
+- The Unity Spark connector writes Delta through the Unity Delta API and needs Delta 4.4.0, newer than the Delta versions Lakebench supports (see the version matrix).
 - Trino's Delta connector needs a Hive Metastore, which Unity deployments do not include.
 
 ## Component Version Matrix
@@ -165,6 +172,7 @@ Defaults come from `src/lakebench/config/schema.py` and
 | Hadoop AWS | 3.3.4 on Spark 3.5, 3.4.1 on 4.0, 3.4.2 on 4.1 | Fixed by Spark minor | Not configurable |
 | Hive Metastore | 3.1.3 | 3.1.3 only (Hive 4 breaks Iceberg and Trino ANALYZE) | Fixed; the Stackable HiveCluster `productVersion` |
 | Stackable operators (commons, secret, listener, hive) | SDP 25.7.0, from `oci://oci.stackable.tech/sdp-charts` | An installed SDP keeps its version | `architecture.catalog.hive.operator.version` (fresh install only) |
+| Unity Catalog | `unitycatalog/unitycatalog:v0.8.0` | 0.8.0 or later: the `s3_compatible` storage credential Lakebench relies on is not in earlier releases | `images.unity` |
 | Apache Polaris | `apache/polaris:1.9.0`, `apache/polaris-admin-tool:1.9.0` | 1.6.0, 1.7.0 and 1.8.0 are validated; see [Polaris](component-polaris.md#version-and-image) | `images.polaris`, `images.polaris_admin_tool` |
 | Trino | `trinodb/trino:484` | 454 or later with Polaris | `images.trino` |
 | DuckDB | 1.5.6, pip-installed on `python:3.11-slim` (wheel resolved by `lb-deps`) | Iceberg only | `architecture.query_engine.duckdb.version`, `images.duckdb` |
@@ -209,8 +217,7 @@ Image pulls:
 - `images.pull_policy` (default `Always`) applies to the pods Lakebench
   renders with it, Spark, Trino and datagen among them. A re-pushed tag is
   pulled again there.
-- Lakebench sets no pull policy on the Unity, Pushgateway and Stackable Hive
-  pods.
+- Lakebench sets no pull policy on the Pushgateway and Stackable Hive pods.
 - A private registry needs an `imagePullSecret` on the namespace's service
   accounts. Lakebench does not set one.
 
@@ -356,4 +363,5 @@ architecture:
 | Hive | Iceberg | SparkCatalog with Hive Thrift backend | Tables registered via Thrift. Trino reads via the Iceberg connector. |
 | Hive | Delta | DeltaCatalog as session catalog extension | Tables in Hive "Spark SQL specific format". Trino reads via the Delta connector. |
 | Polaris | Iceberg | SparkCatalog with REST backend | OAuth2 auth. Trino reads via the Iceberg REST connector. |
+| Unity | Iceberg | SparkCatalog with REST backend (Unity's Iceberg REST API) | No authorization. Unity vends the object store endpoint and no keys, so engines keep static S3 credentials. Trino reads via the Iceberg REST connector. |
 | Unity | Delta | Not supported | Refused at config load. See [Excluded Combinations](#excluded-combinations). |
