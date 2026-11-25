@@ -408,7 +408,7 @@ class ImagesConfig(ConfigModel):
         "unitycatalog/unitycatalog:main"  # OSS Unity has no version tags; :main tracks 0.4.x
     )
     """Unity Catalog server image (Unity catalog only; no recipe uses it)."""
-    trino: str = "trinodb/trino:483"
+    trino: str = "trinodb/trino:484"
     """Trino query engine image."""
     duckdb: str = "python:3.11-slim"
     """Python image the DuckDB query engine pod runs in; DuckDB itself is pinned by

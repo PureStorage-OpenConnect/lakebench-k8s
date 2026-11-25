@@ -653,12 +653,12 @@ older than 454 or its catalog lacks the `oauth2.scope` property.
 in the Trino catalog when the catalog is Polaris. If you configure Trino by
 hand, add the property. It exists from Trino 454
 ([trinodb/trino#22961](https://github.com/trinodb/trino/pull/22961)).
-Lakebench's default Trino (483) has it, so this happens only when you
+Lakebench's default Trino (484) has it, so this happens only when you
 override the image. Keep it at 454 or later:
 
 ```yaml
 images:
-  trino: trinodb/trino:483    # Must be 454+
+  trino: trinodb/trino:484    # Must be 454+
 ```
 
 Other version constraints are in [Trino](component-trino.md).

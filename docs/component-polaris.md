@@ -20,14 +20,14 @@ Reference: Apache Polaris REST catalog: config keys, version limits, sizing and 
 | Component | Minimum | Default | Why the minimum |
 |---|---|---|---|
 | Apache Polaris | 1.3.0-incubating | 1.9.0 | 1.1.0 and 1.2.0 attempt STS even when told not to. |
-| Trino | 454 | 483 | 454 added `iceberg.rest-catalog.oauth2.scope`. |
+| Trino | 454 | 484 | 454 added `iceberg.rest-catalog.oauth2.scope`. |
 
 1.6.0, 1.7.0 and 1.8.0 each passed the full AML continuous pipeline on a cluster with Spark and Trino 483. 1.3.0 to 1.5.x are accepted but not tested.
 
 - **Polaris 1.8 and the schema.** 1.8.0 stopped creating its JDBC schema during `bootstrap`. `deploy` creates `polaris_schema` (`CREATE SCHEMA IF NOT EXISTS`, owned by the `polaris` role) before it bootstraps, which is also safe on 1.6.0 and 1.7.0. A JDBC URL that sets `currentSchema` would point Polaris at a different schema from 1.8 on; Lakebench's URL does not.
 - **Polaris 1.3.0.** The STS attempt is in `TaskFileIOSupplier` ([apache/polaris#379](https://github.com/apache/polaris/issues/379), fixed by [PR #400](https://github.com/apache/polaris/pull/400) in 1.3.0). It fails server-side S3 operations on non-AWS storage.
 - **Tag suffix:** only 1.3.0 carries `-incubating` (`apache/polaris:1.3.0` does not exist). 1.4.0 and later have no suffix.
-- **Trino 454** ([PR #22961](https://github.com/trinodb/trino/pull/22961)). Without `oauth2.scope`, Trino sends `scope=catalog`, which Polaris rejects as `invalid_scope`. The default, 483, also has the native S3 file system that current Trino releases need.
+- **Trino 454** ([PR #22961](https://github.com/trinodb/trino/pull/22961)). Without `oauth2.scope`, Trino sends `scope=catalog`, which Polaris rejects as `invalid_scope`. The default, 484, also has the native S3 file system that current Trino releases need.
 - **STS skip:** the bootstrap creates the catalog with `stsUnavailable: true` and `pathStyleAccess: true`, because FlashBlade and most on-premises stores have no STS. This is the only supported way to skip STS on non-AWS S3.
 - Do not add a server-wide credential-subscoping override. It drops the endpoint and path-style settings, and server-side S3FileIO falls back to `s3.amazonaws.com`.
 

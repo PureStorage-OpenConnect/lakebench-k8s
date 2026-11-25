@@ -166,7 +166,7 @@ Defaults come from `src/lakebench/config/schema.py` and
 | Hive Metastore | 3.1.3 | 3.1.3 only (Hive 4 breaks Iceberg and Trino ANALYZE) | Fixed; the Stackable HiveCluster `productVersion` |
 | Stackable operators (commons, secret, listener, hive) | SDP 25.7.0, from `oci://oci.stackable.tech/sdp-charts` | An installed SDP keeps its version | `architecture.catalog.hive.operator.version` (fresh install only) |
 | Apache Polaris | `apache/polaris:1.9.0`, `apache/polaris-admin-tool:1.9.0` | 1.6.0, 1.7.0 and 1.8.0 are validated; see [Polaris](component-polaris.md#version-and-image) | `images.polaris`, `images.polaris_admin_tool` |
-| Trino | `trinodb/trino:483` | 454 or later with Polaris | `images.trino` |
+| Trino | `trinodb/trino:484` | 454 or later with Polaris | `images.trino` |
 | DuckDB | 1.5.6, pip-installed on `python:3.11-slim` (wheel resolved by `lb-deps`) | Iceberg only | `architecture.query_engine.duckdb.version`, `images.duckdb` |
 | PostgreSQL | `postgres:18` | Tested with 17 and 18 | `images.postgres` |
 | Prometheus | `quay.io/prometheus/prometheus:v3.16.0` | Per deployment, in its namespace | `observability.prometheus_image` |
@@ -195,7 +195,7 @@ images:
   spark: apache/spark:4.1.4-python3
   postgres: postgres:18
   polaris: apache/polaris:1.9.0
-  trino: trinodb/trino:483
+  trino: trinodb/trino:484
   duckdb: python:3.11-slim
 
 architecture:

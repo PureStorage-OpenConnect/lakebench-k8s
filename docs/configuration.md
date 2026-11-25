@@ -543,7 +543,7 @@ Container images for every deployed component. Override for air-gapped registrie
 | `images.polaris` | string | `apache/polaris:1.9.0` | advanced | Apache Polaris REST catalog image. |
 | `images.polaris_admin_tool` | string | `apache/polaris-admin-tool:1.9.0` | advanced | Polaris admin tool image; bootstraps the Polaris metastore on a Polaris recipe. |
 | `images.unity` | string | `unitycatalog/unitycatalog:main` | advanced | Unity Catalog server image (Unity catalog only; no recipe uses it). |
-| `images.trino` | string | `trinodb/trino:483` | advanced | Trino query engine image. |
+| `images.trino` | string | `trinodb/trino:484` | advanced | Trino query engine image. |
 | `images.duckdb` | string | `python:3.11-slim` | advanced | Python image the DuckDB query engine pod runs in; DuckDB itself is pinned by `architecture.query_engine.duckdb.version`. |
 | `images.jmx_exporter` | string | `bitnamilegacy/jmx-exporter:1.4.0` | advanced | JMX exporter image for the metrics sidecars, used when observability is enabled. Tag-pinned; override with a digest for byte-for-byte reproducibility. |
 | `images.pull_policy` | one of `Always`, `IfNotPresent`, `Never` | `Always` | advanced | `Always`, `IfNotPresent`, or `Never`. |
