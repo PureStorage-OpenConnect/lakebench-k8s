@@ -68,8 +68,7 @@ not per recipe.
     Spark image is never stamped supported.
   - The record is generated from the release-matrix run records, never
     edited by hand. Lakebench refuses to load an entry that is not a
-    release-matrix row at the matrix's versions. The record is empty until
-    the release runs fill it.
+    release-matrix row at the matrix's versions.
 - **unverified**: valid for the workload and mode, but no release validation
   run is listed. It runs, and its evidence and report carry the state. An
   unverified run is not proof that the combination is supported.
