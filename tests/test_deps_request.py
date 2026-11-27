@@ -1,6 +1,6 @@
-"""DEP-2 request module (SD-2): coordinates, groups, hosts, hashes.
+"""The dependency request module: coordinates, groups, hosts, hashes.
 
-Expected coordinates are the Maven facts the SD-1 offline resolve fetched
+Expected coordinates are the Maven facts an offline resolve fetched
 from Maven Central on 2026-10-01 (every one resolved), not values read back
 from the code under test.
 """

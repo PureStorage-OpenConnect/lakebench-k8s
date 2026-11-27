@@ -1,4 +1,4 @@
-"""Test helpers for the protected AML corpus guard (SAF-5).
+"""Test helpers for the protected AML corpus guard.
 
 TEST VALUES ONLY: the held-out record is ``tests/fixtures/heldout_test.json``
 (salt and seeds in ``heldout_test_seeds.py``), never an AML pre-registration

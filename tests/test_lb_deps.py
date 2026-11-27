@@ -1,9 +1,9 @@
-"""lb_deps.py: the stdlib resolver, verifier and server of DEP-2.
+"""lb_deps.py: the stdlib resolver, verifier and server of the dependency set.
 
 A fake ``spark-submit`` and a fake ``pip`` stand in for the stock image's
 tools; a local HTTP server stands in for the DuckDB extension repository.
-The real tools on the stock images were exercised by the SD-3 offline run
-(four release-matrix rows) and the SD-1 live spike.
+The real tools on the stock images were exercised by an offline run
+(four release-matrix rows) and a live spike.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ def env(tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def _restore_signal_handlers():
     """``resolve`` installs a SIGTERM handler for the pod's PID 1; run in this
-    process it would outlive the test and take a later test's signal (SD-22's
+    process it would outlive the test and take a later test's signal (the
     lease deferral test got lb_deps.Terminated)."""
     saved = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT)}
     yield

@@ -1,6 +1,5 @@
 """Executed test: silver.entities and silver.accounts carry the monitored
-population and KYC from the datagen party/account masters (GOALS P10 stages 0
-and 2). A payment reaches its party's KYC through the account IBAN."""
+population and KYC from the datagen party/account masters. A payment reaches its party's KYC through the account IBAN."""
 
 from __future__ import annotations
 
@@ -37,7 +36,7 @@ def test_entities_carry_kyc_for_customers_only(spark):
     assert a["customer_since"] == dt.date(2015, 5, 1)
     assert float(a["expected_monthly_volume_usd"]) == 1234.5
     assert b["crr_tier"] is None and b["customer_since"] is None
-    # Answer keys never reach silver (AML-GOALS #50): even a party master
+    # Answer keys never reach silver: even a party master
     # that still carries sanctions/PEP flags (a pre-0.3 corpus, as here) is
     # not copied; screening outcomes are W5/W6 alerts.
     for r in (a, b):

@@ -272,7 +272,7 @@ class TestRunGenerateTimeout:
             res.output[-2000:],
             repr(res.exception),
         )
-        # The record keeps the timeout distinct (CLI-1).
+        # The record keeps the timeout distinct.
         import json
 
         records = sorted(tmp_path.glob("lakebench-output/runs/run-*/metrics.json"))

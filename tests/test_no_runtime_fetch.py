@@ -1,5 +1,4 @@
-"""After deploy, no pod fetches a dependency from outside the deployment
-(DEP-2).
+"""After deploy, no pod fetches a dependency from outside the deployment.
 
 Renders every Spark job manifest for every supported recipe, workload and
 mode, the Spark Thrift and DuckDB Deployments and the datagen Job, and fails

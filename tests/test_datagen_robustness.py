@@ -1,4 +1,4 @@
-"""Robustness corpus option (AML-GOALS R3(b), Level 2 condition 5; lane T2).
+"""Robustness corpus option.
 
 The multipliers live in the Rust generator as named constants and must equal
 the pre-registration's corpora.robustness_perturbation; the option is wired

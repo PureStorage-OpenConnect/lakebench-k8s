@@ -1,4 +1,4 @@
-"""Characterisation harness for ``lakebench run`` (QA-9).
+"""Characterisation harness for ``lakebench run``.
 
 Drives the real ``lakebench run`` command (``typer.testing.CliRunner`` on
 ``lakebench.cli.app``) with every cluster, object-store and engine seam
@@ -20,7 +20,7 @@ Seams (each records its calls into one ordered list):
   the uid-precondition deletes of an interrupted run's SparkApplications and
   datagen Job. Every other API class reaches ``ApiClient.call_api``, which
   refuses, so any other create, patch or delete is unscripted and fails the
-  trace (SD-9's ``recording_k8s`` fixture is the general SAF-4 oracle, with
+  trace (the ``recording_k8s`` fixture is the general oracle, with
   the namespace rule).
 - ``lakebench.spark.SparkOperatorManager``: ready, watching the namespace.
 - ``lakebench.engine.get_engine``: :class:`FakeJobManager`.
@@ -67,7 +67,7 @@ against the real method's signature: a call the real seam would reject with a
 ``unscripted`` list even when the code under test catches it, so a new seam is
 never silent; tests assert that list empty.
 
-Failure scenarios (V16-5 interrupt, V16-6 namespace loss) use:
+Failure scenarios (interrupt, namespace loss) use:
 
 - ``Scenario.interrupt``: a batch stage whose wait is interrupted, by a
   raised ``KeyboardInterrupt`` or a real ``SIGINT``/``SIGTERM`` sent to this
@@ -1885,11 +1885,11 @@ SCENARIOS = {
         logs="batch_c360",
         failing=("silver-build",),
     ),
-    # The continuous record run-20261001-090400-db3ffe (SD-19 live, lane
-    # tree 189fa3d's code): a fresh deployment, datagen started by the run,
-    # a 1800 s window, the default maintenance schedule (retention every
-    # 600 s, compaction every 1200 s). Its stream driver logs are the
-    # fixtures; the clock replays the record's round and statement times.
+    # The continuous record run-20261001-090400-db3ffe (a live run):
+    # a fresh deployment, datagen started by the run, a 1800 s window,
+    # the default maintenance schedule (retention every 600 s, compaction
+    # every 1200 s). Its stream driver logs are the fixtures;
+    # the clock replays the record's round and statement times.
     "continuous_c360": Scenario(
         name="continuous_c360",
         argv=["--timeout", "1200", "--yes"],

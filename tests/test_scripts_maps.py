@@ -1,4 +1,4 @@
-"""Scripts ConfigMaps by role (DEP-1, SD-8).
+"""Scripts ConfigMaps by role.
 
 The scripts ship in one ConfigMap per role, each guarded at 80% of the 1 MiB
 ConfigMap limit by measuring exactly the data that is applied. A listed file

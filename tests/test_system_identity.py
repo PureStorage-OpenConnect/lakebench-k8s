@@ -286,7 +286,7 @@ def test_endpoint_spelling_normalised(cluster) -> None:
 
 def test_storage_backend_is_the_conformance_guess(cluster) -> None:
     """The conformance summary part is ``detect_backend`` of the endpoint
-    (main-lane decision 2026-10-01); no endpoint is a gap, not ``unknown``."""
+    ; no endpoint is a gap, not ``unknown``."""
     aws = _observe(cluster(), cfg=_cfg(endpoint="https://s3.us-east-1.amazonaws.com"))
     assert aws["parts"]["storage_backend"] == "aws"
     none = _observe(cluster(), cfg=_cfg(endpoint=""))

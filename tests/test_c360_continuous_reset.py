@@ -107,7 +107,7 @@ def _unverifiable_ownership(_c):
 @pytest.mark.parametrize(
     ("problem", "exit_code"),
     [
-        # a foreign bucket is refused (CLI-1): exit 3
+        # a foreign bucket is refused: exit 3
         (_foreign_ownership, 3),
         # the cluster/namespace could not be read: exit 4, not 3 (retry later)
         (_unverifiable_ownership, 4),

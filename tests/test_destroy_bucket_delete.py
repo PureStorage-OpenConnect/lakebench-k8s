@@ -141,7 +141,7 @@ class TestDestroyAllBuckets(DestroyAllBucketsHarness):
         assert boto.buckets == {"a-silver": ["theirs"]}, "only the refused bucket survives"
         assert "a-silver" not in boto.delete_bucket_calls
         assert "Bucket ownership refused" in r.message
-        assert r.details["refusal"] == "deploy.identity_foreign"  # exit 3 (CLI-1)
+        assert r.details["refusal"] == "deploy.identity_foreign"  # exit 3
         # a-silver was on the record (the harness default) but another
         # deployment's tag proves it is not ours now: it leaves the record and
         # the namespace can go.
@@ -215,7 +215,7 @@ class TestDestroyAllBuckets(DestroyAllBucketsHarness):
         assert "a-bronze" in r.message
 
     def test_tagless_bucket_in_a_16_adopted_empty_record_is_kept(self):
-        """SAF-10: 1.6 recorded a bucket as adopted while empty even when it was
+        """1.6 recorded a bucket as adopted while empty even when it was
         another cluster's bucket not yet written (the cross-cluster hole), so
         that record proves nothing now. A 1.7 adoption carries an owner marker
         instead (tests/test_bucket_fingerprint_matrix.py). Before 1.7 this
@@ -385,7 +385,7 @@ class TestDestroyAllBuckets(DestroyAllBucketsHarness):
         ns = [x for x in self._results if x.component == "namespace"][-1]
         assert "NOT deleted" in ns.message
 
-    # -- CLI-1: a refusal exits 3 only when nothing else in the step failed --
+    # -- a refusal exits 3 only when nothing else in the step failed --
 
     def test_refusal_with_a_retryable_failure_is_not_a_refusal(self):
         """A foreign bucket plus an owned bucket whose delete failed: re-running

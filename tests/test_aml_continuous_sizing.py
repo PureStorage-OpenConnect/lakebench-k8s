@@ -34,7 +34,7 @@ _SILVER_TRIGGER_S = 60
 # trigger (the bronze batch, 28.7 s, fits inside it).
 _BRONZE_RPS = 9_523_800 / 30
 # Gold, measured: mean tick seconds on 8 cores over a mean silver of 58.4M
-# rows; fixed per-tick cost from lane U's local ticks (84 s at 3.4M rows,
+# rows; fixed per-tick cost from local ticks (84 s at 3.4M rows,
 # 122 s at 6.7M); the full scale-10 silver once it keeps up.
 _GOLD_TICK_S, _GOLD_CORES, _GOLD_MEAN_ROWS_M = 349.5, 8, 58.4
 _GOLD_FIXED_S = 45

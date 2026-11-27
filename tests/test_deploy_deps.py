@@ -1,11 +1,11 @@
-"""The ``deps`` deploy step (DEP-2) under the recording fixture.
+"""The ``deps`` deploy step under the recording fixture.
 
 The fake cluster has no controllers: ``Controller`` stands in for the
 Deployment controller and kubelet, creating the server pod after the step's
 stale-pod scan, so the readiness wait sees what a real rollout shows. The
 fake also has no generation or defaulting, so "an unchanged config does not
 roll the pod" is checked on the rendered Deployment body (byte-identical),
-and the same-UID check of a real redeploy is SD-7's live proof.
+and the same-UID check of a real redeploy is proved on a live cluster.
 """
 
 from __future__ import annotations
@@ -411,7 +411,7 @@ def test_two_deployments_isolated(recording_k8s, monkeypatch):
     assert {(c.kind, c.name) for c in cluster} <= {("namespaces", NS)}
 
 
-# --- review fixes (SD-4a Full review) ---------------------------------------------
+# --- review fixes ---------------------------------------------
 
 
 def test_a_terminating_pvc_is_released_then_recreated(recording_k8s, monkeypatch):

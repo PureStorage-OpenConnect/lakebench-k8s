@@ -1,6 +1,6 @@
 """Executed: aml_features builds the pre-registered per-entity features, and
 both adapters (silver tables, bronze corpus) map manifest participants to the
-right entity key (AML-GOALS D5, D9, A6)."""
+right entity key."""
 
 from __future__ import annotations
 

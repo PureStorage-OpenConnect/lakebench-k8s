@@ -1,4 +1,4 @@
-"""Executed: the W5/W6 watchlist screen (AML-GOALS #50).
+"""Executed: the W5/W6 watchlist screen.
 
 The generator plants payments to listed parties under name variants and pays
 namesake decoys; the screen must catch the variants, reject the decoys a

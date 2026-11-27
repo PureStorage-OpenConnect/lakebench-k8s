@@ -1,4 +1,4 @@
-"""The run-end dependency pod check through the real ``run`` (QA-9 harness).
+"""The run-end dependency pod check through the real ``run`` (run harness).
 
 A pod on another set fails a batch and a continuous run (exit 1, success
 false, the dependency_set gate FAIL); an interrupt or a namespace-gone abort leaves the

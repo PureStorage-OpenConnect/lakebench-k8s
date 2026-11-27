@@ -1,4 +1,4 @@
-"""Pure-Python AML fidelity gate (AML-GOALS D5, D7, D9, D2, D11, R7).
+"""Pure-Python AML fidelity gate.
 
 Synthetic per-customer frames with known answers: a planted perfectly
 separable feature must give AP ~ 1 and trip the single-feature leakage cap;

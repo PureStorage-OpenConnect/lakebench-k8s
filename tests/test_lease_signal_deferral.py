@@ -1,11 +1,11 @@
-"""Signals, children and API calls while the cluster lease is held (SD-22).
+"""Signals, children and API calls while the cluster lease is held.
 
 A Ctrl-C or SIGTERM inside the lease used
 to stop the body between the helm upgrade and the operator restart, and a
 terminal Ctrl-C reached the helm child directly, which leaves the shared
 release ``pending-upgrade`` and blocks every watch-list change on the
 cluster. These tests run the real ``cluster_lock`` and ``_pinned`` helpers
-against the SD-9 recording fixture.
+against the recording_k8s fixture.
 """
 
 from __future__ import annotations
@@ -81,7 +81,7 @@ def test_sigint_inside_lease_is_deferred(own_ns):
 
 
 def test_sigterm_reaches_the_saved_handler_after_release(own_ns):
-    """The CD-16 contract: a command's own SIGTERM handler runs after the release."""
+    """A command's own SIGTERM handler runs after the release."""
     rec = own_ns
     seen: list[tuple[int, bool]] = []
 

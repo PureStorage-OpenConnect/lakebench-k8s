@@ -1,4 +1,4 @@
-"""DEP-4: the prerequisite registry and its read-only checks.
+"""The prerequisite registry and its read-only checks.
 
 Each check runs against a fake ``ClusterReader``; nothing reaches a cluster.
 """

@@ -1,6 +1,6 @@
 """Executed: score_financial_reference.py runs the fidelity gate over silver
 tables end to end (silver adapter, labels, gate, report and metrics writers),
-the cluster half of AML-GOALS D9."""
+the cluster half of the fidelity gate."""
 
 from __future__ import annotations
 

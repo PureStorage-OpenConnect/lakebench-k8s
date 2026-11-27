@@ -1,4 +1,4 @@
-"""SAF-8: per-deployment secrets.
+"""Per-deployment secrets.
 
 A new deployment gets its own Hive metastore DB password, Polaris DB password
 and Polaris client secret; an existing (v1.6) deployment keeps its own. No

@@ -1,4 +1,4 @@
-"""scripts/aml_heldout_audit.py (SAF-11): read-only, ledger buckets only.
+"""scripts/aml_heldout_audit.py: read-only, ledger buckets only.
 
 TEST VALUES ONLY: the held-out record is the test fixture; no real seed,
 bucket or key is used. A fake S3 records every call, so the test proves that

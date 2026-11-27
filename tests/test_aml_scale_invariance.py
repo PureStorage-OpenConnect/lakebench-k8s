@@ -1,4 +1,4 @@
-"""AML D8 scale invariance (AML-GOALS 5a D8, section 9 #45, prereg 3.6.0+ unchanged through 3.6.1).
+"""AML D8 scale invariance (prereg 3.6.0+, unchanged through 3.6.1).
 
 Known answers for the registered rule (scale_estimate + typology_rule on
 synthetic run statistics): an invariant typology passes, a 0.10 mid-band

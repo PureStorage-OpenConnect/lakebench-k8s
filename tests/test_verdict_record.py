@@ -142,7 +142,7 @@ def test_only_the_listed_stored_passes_flip() -> None:
 @pytest.mark.parametrize(
     ("check_id", "gating"),
     [
-        # a check outside GATING_CHECKS is a qualifier (CD-14), never a FAIL
+        # a check outside GATING_CHECKS is a qualifier, never a FAIL
         # or a badge warning: the carry is the qualifier the report renders
         ("interaction_mix", False),
         ("silver_to_gold_days", True),
@@ -588,7 +588,7 @@ def test_save_gate_fails_closed_when_the_record_cannot_be_judged(monkeypatch) ->
 
 
 # ---------------------------------------------------------------------------
-# Through the real run(): the QA-9 harness, one layer emptied after parsing
+# Through the real run(): the run harness, one layer emptied after parsing
 # ---------------------------------------------------------------------------
 
 

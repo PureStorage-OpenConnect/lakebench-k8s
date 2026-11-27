@@ -1,6 +1,6 @@
-"""``run --repeat N``: one series, one corpus (CLI-9).
+"""``run --repeat N``: one series, one corpus.
 
-Driven through the QA-9 harness (tests/harness/run_harness.py) on the batch
+Driven through the run harness (tests/harness/run_harness.py) on the batch
 Customer 360 scenario, whose bronze bucket the fake S3 lists from
 ``Recorder.bronze_objects``. The series is checked from what it leaves: the
 saved records, the series manifest and the fake cluster. A repetition must

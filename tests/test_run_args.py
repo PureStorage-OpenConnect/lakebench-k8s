@@ -25,7 +25,7 @@ from lakebench.exit_codes import ExitCode
 from tests.fixtures import run_args_helpers as _run_args_helpers
 from tests.fixtures.run_args_helpers import CONFIG as CONFIG
 
-no_cluster = _run_args_helpers.no_cluster  # the SAF-6 fixture
+no_cluster = _run_args_helpers.no_cluster
 
 #: One argument list per rule, in RUN_RULES order, and the text it prints.
 CASES = [

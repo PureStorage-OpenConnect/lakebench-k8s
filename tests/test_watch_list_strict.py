@@ -28,7 +28,7 @@ def _mgr() -> SparkOperatorManager:
 
 
 class TestPrecondition:
-    """Destroy re-checks the namespace UID inside the lease (lane Y finding 3)."""
+    """Destroy re-checks the namespace UID inside the lease."""
 
     def _lock(self, events):
         cm_ctx = MagicMock()
@@ -169,12 +169,14 @@ class TestAddRefusesTerminatingNamespace:
         with (
             patch.object(mgr, "_get_watched_namespaces", side_effect=watched),
             patch.object(mgr, "_filter_existing_namespaces", return_value=["other"]),
+            patch.object(mgr, "_verify_namespace_watched", return_value=True) as verify,
             patch("kubernetes.client.CoreV1Api") as core,
             patch.object(mgr, "_run", side_effect=run_cmd) as run,
         ):
             core.return_value.read_namespace.side_effect = reads
             added = mgr._add_namespace_to_watch_impl("my-ns")
         assert added is True
+        verify.assert_called_once()
         upgrades = [c.args[0] for c in run.call_args_list if c.args[0][:2] == ["helm", "upgrade"]]
         assert any(
             any(a.startswith("spark.jobNamespaces=") and "my-ns" in a and "other" in a for a in cmd)
@@ -183,7 +185,7 @@ class TestAddRefusesTerminatingNamespace:
 
 
 class TestPinnedContext:
-    """SAF-7: a kubeconfig rewritten under destroy surfaces as a
+    """A kubeconfig rewritten under destroy surfaces as a
     WatchListMutationError, so destroy keeps the namespace and names the
     recovery, instead of an untyped error after a half-done upgrade."""
 

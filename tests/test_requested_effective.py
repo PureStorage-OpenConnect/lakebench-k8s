@@ -109,7 +109,7 @@ def test_gold_strategy_label(requested, reported, labelled) -> None:
 
 
 def test_multi_cycle_incremental_gold_is_not_labelled() -> None:
-    """CD-13: cycles 2+ of a multi-cycle run are incremental by design
+    """Cycles 2+ of a multi-cycle run are incremental by design
     (source cycle), so no mismatch."""
     rec = sr.load_record(C360_BATCH)
     _requested(rec, "auto")

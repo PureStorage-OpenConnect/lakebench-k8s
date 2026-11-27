@@ -1,6 +1,6 @@
 """Executed: the c360 continuous reset drops only this deployment's stream
 tables and their files, and afterwards silver-stream no longer refuses a
-fresh checkpoint (GOALS P6.1).
+fresh checkpoint.
 
 Runs ``c360_reset_scenarios.py`` in a fresh JVM with the Iceberg and Delta
 jars from ``LB_SPARK_TEST_JARS`` on the classpath.

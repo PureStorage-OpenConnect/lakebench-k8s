@@ -627,7 +627,7 @@ def _scenario_run_verdict_failed(monkeypatch, tmp_path):
 
 
 def _scenario_run_interrupted(monkeypatch, tmp_path):
-    """The QA-9 harness's batch run, with Ctrl-C while silver-build runs."""
+    """The run harness's batch run, with Ctrl-C while silver-build runs."""
     import dataclasses
 
     from tests.harness.run_harness import SCENARIOS as RUN_SCENARIOS
@@ -640,7 +640,7 @@ def _scenario_run_interrupted(monkeypatch, tmp_path):
 
 
 def _scenario_run_namespace_gone(monkeypatch, tmp_path):
-    """The QA-9 harness's continuous run, its namespace deleted at second 95."""
+    """The run harness's continuous run, its namespace deleted at second 95."""
     import dataclasses
 
     from tests.harness.run_harness import SCENARIOS as RUN_SCENARIOS
@@ -659,7 +659,7 @@ def _scenario_run_args(monkeypatch, tmp_path):
 
 
 def _series_scenario(monkeypatch, tmp_path, after_first=None, **changes):
-    """The QA-9 harness's batch run as a three-repetition series over a
+    """The run harness's batch run as a three-repetition series over a
     two-object bronze; *after_first* changes the fake cluster after
     repetition 1."""
     import dataclasses

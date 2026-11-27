@@ -1,10 +1,10 @@
-"""Shared scenarios for the Customer 360 gold repeat tests (V16-3).
+"""Shared scenarios for the Customer 360 gold repeat tests.
 
 Each format's test module runs the real ``gold_finalize`` (or
 ``gold_finalize_delta``) ``main()`` in-process against a silver table it
 writes, changes silver on the first and the last day, runs ``main()`` again
 with silver reported at 2,000 GB, and compares every gold day with a fresh
-aggregation of the changed silver. Before V16-3 the second run chose the
+aggregation of the changed silver. Before the fix the second run chose the
 incremental strategy (gold had rows and silver was over 1,000 GB) and
 recomputed only the last day, so day 1 kept its old KPIs.
 """
