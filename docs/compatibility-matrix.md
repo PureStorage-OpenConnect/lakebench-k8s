@@ -335,7 +335,7 @@ architecture:
 
 ### Platform Requirements
 
-- **Kubernetes**: 1.26+. Tested on OpenShift 4.x.
+- **Kubernetes**: 1.26+. Tested on OpenShift 4.x. No other distribution is listed as tested; Lakebench treats a cluster that does not serve the `security.openshift.io` API group as vanilla Kubernetes ([Spark](component-spark.md#openshift-security-context-constraints-scc)).
 - **S3**: any S3-compatible store that passes `lakebench config storage`.
   Tested on Pure Storage FlashBlade and Garage (local mode). AWS S3 and MinIO
   are not yet validated: [Storage Backends](storage-backends.md).
