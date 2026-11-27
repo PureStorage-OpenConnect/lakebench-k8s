@@ -107,16 +107,16 @@ The table below is generated from the code.
 | Recipe | Customer 360 batch | Customer 360 continuous | AML (financial) batch | AML (financial) continuous |
 |---|---|---|---|---|
 | `hive-delta-spark-none` | unverified [1] | unverified [1] | unsupported | unsupported |
-| `hive-delta-spark-thrift` | unverified [2] | unverified [1] | unsupported | unsupported |
-| `hive-delta-spark-trino` | unverified [2] | unverified [2] | unsupported | unsupported |
-| `hive-iceberg-spark-duckdb` | unverified [2] | unverified [1] | unsupported | unsupported |
-| `hive-iceberg-spark-none` | unverified [2] | unverified [1] | unsupported | unsupported |
-| `hive-iceberg-spark-thrift` | unverified [2] | unverified [1] | unsupported | unsupported |
-| `hive-iceberg-spark-trino` | unverified [2] | unverified [2] | unverified [2] | unverified [2] |
-| `polaris-iceberg-spark-duckdb` | unverified [2] | unverified [1] | unsupported | unsupported |
+| `hive-delta-spark-thrift` | supported (Spark 4.1, Delta 4.1.0) | unverified [1] | unsupported | unsupported |
+| `hive-delta-spark-trino` | supported (Spark 4.1, Delta 4.1.0) | unverified [2] | unsupported | unsupported |
+| `hive-iceberg-spark-duckdb` | supported (Spark 4.1, Iceberg 1.12.0) | unverified [1] | unsupported | unsupported |
+| `hive-iceberg-spark-none` | supported (Spark 4.1, Iceberg 1.12.0) | unverified [1] | unsupported | unsupported |
+| `hive-iceberg-spark-thrift` | supported (Spark 4.1, Iceberg 1.12.0) | unverified [1] | unsupported | unsupported |
+| `hive-iceberg-spark-trino` | supported (Spark 4.1, Iceberg 1.12.0) | supported (Spark 4.1, Iceberg 1.12.0) | supported (Spark 4.1, Iceberg 1.12.0) | supported (Spark 4.1, Iceberg 1.12.0) |
+| `polaris-iceberg-spark-duckdb` | supported (Spark 4.1, Iceberg 1.12.0) | unverified [1] | unsupported | unsupported |
 | `polaris-iceberg-spark-none` | unverified [1] | unverified [1] | unsupported | unsupported |
-| `polaris-iceberg-spark-thrift` | unverified [2] | unverified [1] | unsupported | unsupported |
-| `polaris-iceberg-spark-trino` | unverified [2] | unverified [1] | unverified [2] | unverified [2] |
+| `polaris-iceberg-spark-thrift` | supported (Spark 4.1, Iceberg 1.12.0) | unverified [1] | unsupported | unsupported |
+| `polaris-iceberg-spark-trino` | supported (Spark 4.1, Iceberg 1.12.0) | unverified [1] | supported (Spark 4.1, Iceberg 1.12.0) | supported (Spark 4.1, Iceberg 1.12.0) |
 
 - [1] unverified: not in this release's validation matrix.
 - [2] unverified: in this release's validation matrix; no validation run is listed yet.
