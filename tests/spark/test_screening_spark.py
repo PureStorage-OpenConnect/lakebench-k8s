@@ -148,6 +148,43 @@ def test_screen_catches_variants_and_rejects_decoys(spark):
         assert miss not in got, miss
 
 
+def test_screen_initial_matches_only_the_middle_name_it_begins(spark):
+    from detection_rules import screen_counterparties
+
+    # An initial against a four-letter middle name is three edits over twenty
+    # characters, exactly the cut, so edit distance alone admits any initial.
+    wl = spark.createDataFrame(
+        [
+            (
+                "LBS-9",
+                "sanctions",
+                1,
+                V1,
+                V1,
+                "person",
+                "Steven Kofi Duhobaha",
+                [],
+                "US",
+                None,
+                "SDGT",
+                None,
+                "datagen-v2-rs-0.3",
+            )
+        ],
+        WL_SCHEMA,
+    )
+    names = spark.createDataFrame(
+        [
+            ("Steven K. Duhobaha", "US"),  # K begins Kofi
+            ("Steven O. Duhobaha", "US"),  # O begins no token of the entry
+            ("Steven Kofi Duhobaha", "US"),
+        ],
+        "rptd_beneficiary_name string, bene_country string",
+    )
+    got = {r["rptd_beneficiary_name"] for r in screen_counterparties(names, wl).collect()}
+    assert got == {"Steven K. Duhobaha", "Steven Kofi Duhobaha"}
+
+
 def _txns_entities(spark, rows):
     """rows: (uetr, originator, beneficiary, datetime, usd, beneficiary name)."""
     txns = spark.createDataFrame(
