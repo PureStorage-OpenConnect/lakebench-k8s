@@ -218,13 +218,13 @@ class TestHarnessText:
         assert _capturer(tmp_path, b"").harness_text("app") == "", "empty file"
 
     def test_memory_follows_the_harness_lines_not_the_file(self, tmp_path, monkeypatch):
-        # A ~40 MB log whose harness lines are a few KB: reading it whole (or
+        # A ~20 MB log whose harness lines are a few KB: reading it whole (or
         # line by line into a list) peaks well above 8 MB. The seam window
         # is held to 1 MiB here; it is sized by the live log, not the file.
         monkeypatch.setattr(capture, "_WINDOW_SLACK_BYTES", 1024 * 1024)
         noise = f"{_T}INFO TaskSetManager: Finished task 0.0 in stage 1.0 (TID 1) in 5 ms\n"
         block = noise * 2000 + f"{_T}[lb] Batch N: writing 5 rows\n"
-        reps = 40 * 1024 * 1024 // len(block) + 1
+        reps = 20 * 1024 * 1024 // len(block) + 1
         cap = _capturer(tmp_path, b"")
         with open(tmp_path / "app.driver.log", "w") as fh:
             for _ in range(reps):

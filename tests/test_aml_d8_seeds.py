@@ -88,6 +88,13 @@ def _splitmix64(x):
     return z ^ (z >> np.uint64(31))
 
 
+def _sorted_unique(a):
+    # np.unique's hash path is two orders of magnitude slower than a sort on
+    # these 3M-element uint64 arrays.
+    a = np.sort(a)
+    return a[np.concatenate(([True], a[1:] != a[:-1]))]
+
+
 def test_replicate_instance_seeds_are_disjoint_at_scale_100():
     """D10 for the new seeds: typology.rs iseed = splitmix64(seed ^
     splitmix64(0xF100 + tid x TID_SEED_STRIDE + j)), n_inst up to
@@ -102,7 +109,7 @@ def test_replicate_instance_seeds_are_disjoint_at_scale_100():
             ]
         )
     )
-    sets = {s: np.unique(_splitmix64(np.uint64(s) ^ inner)) for s in [*FIXED, *REPLICATES]}
+    sets = {s: _sorted_unique(_splitmix64(np.uint64(s) ^ inner)) for s in [*FIXED, *REPLICATES]}
     for a, b in itertools.combinations(sets, 2):
         if a in REPLICATES or b in REPLICATES:
             assert len(np.intersect1d(sets[a], sets[b], assume_unique=True)) == 0, (a, b)
