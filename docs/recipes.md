@@ -1,6 +1,6 @@
 # Recipes
 
-The 11 recipes, how to choose one and its catalog, and where support states
+Guide: the 11 recipes, how to choose one and its catalog, and where support states
 are listed.
 
 A **recipe** is a validated combination of catalog, table format, pipeline

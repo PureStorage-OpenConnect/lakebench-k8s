@@ -1,6 +1,6 @@
 # Architecture
 
-Reference: the layers, pipeline, components and deploy order of a Lakebench deployment.
+Explanation: the layers, pipeline, components and deploy order of a Lakebench deployment.
 
 Lakebench deploys a lakehouse stack on Kubernetes in three layers and runs benchmarks against it.
 

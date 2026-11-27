@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Causes and fixes for Lakebench failures, by symptom, on OpenShift and vanilla
+Guide: causes and fixes for Lakebench failures, by symptom, on OpenShift and vanilla
 Kubernetes. Most entries end with the code that implements the behaviour.
 Design background: [Internals](development.md#why-it-is-built-this-way).
 

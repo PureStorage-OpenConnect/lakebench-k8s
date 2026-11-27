@@ -1,6 +1,6 @@
 # Building Custom Datagen Images
 
-Reference: building, testing and configuring a custom data generator image, and how its corpora are identified.
+Guide: building, testing and configuring a custom data generator image, and how its corpora are identified.
 
 - Default image: `docker.io/sillidata/lb-datagen:latest`, built from `datagen_rs/` (Rust). It floats: the corpus can change when a new image is pushed. Set `images.datagen` to a versioned tag such as `1.7.1`, or add a `@sha256:...` suffix, to pin a run.
 - It produces the Customer360 schema ([Customer 360 data model](benchmarks/c360/data-model.md#21-bronze-columns-41-arrow-schema-customer360_schema))

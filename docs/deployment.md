@@ -1,6 +1,6 @@
 # Deployment Guide
 
-What `deploy`, `status`, `destroy` and `clean` do, step by step. One YAML
+Guide: what `deploy`, `status`, `destroy` and `clean` do, step by step. One YAML
 config drives every command ([Configuration](configuration.md)). Flags and
 exit codes are in the [CLI reference](cli-reference.md).
 

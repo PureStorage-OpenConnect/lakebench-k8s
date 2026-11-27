@@ -1,6 +1,6 @@
 # Operations
 
-Running Lakebench on a shared cluster: one-time setup, what each command owns, parallel deployments and cleanup.
+Guide: running Lakebench on a shared cluster: one-time setup, what each command owns, parallel deployments and cleanup.
 
 - First run on a new cluster: [Getting Started](getting-started.md).
 - Deploy and destroy steps in order: [Deployment](deployment.md).

@@ -1,6 +1,6 @@
 # Comparing runs
 
-Reference: how to judge whether two runs are a fair comparison.
+Guide: how to judge whether two runs are a fair comparison.
 
 Lakebench does not compare runs: read both reports' Experiment sections (the `experiment` block of `metrics.json`). Check in order:
 

@@ -1,6 +1,6 @@
 # Reading AML results
 
-What recall and precision measure for the AML workload and what they do not. The full specification is [benchmarks/AML.md](benchmarks/AML.md).
+Explanation: what recall and precision measure for the AML workload and what they do not. The full specification is [benchmarks/AML.md](benchmarks/AML.md).
 
 The workload reads pacs.008 wire messages into bronze, builds silver entity, account and counterparty tables, and runs nine detection rules (W1 to W8 and W17) in gold. It then scores the rules' alerts against the typologies the generator planted.
 

@@ -931,7 +931,7 @@ class PostgresConfig(ConfigModel):
     """PVC size for PostgreSQL data."""
     storage_class: str = ""  # Empty = default storage class
     """StorageClass for PostgreSQL PVC. Empty = cluster default StorageClass (requires one to
-    exist -- see [Prerequisites](getting-started.md#default-storageclass)).
+    exist -- see [Prerequisites](getting-started.md#before-you-start)).
     """
 
 

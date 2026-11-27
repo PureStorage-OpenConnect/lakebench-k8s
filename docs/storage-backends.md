@@ -1,6 +1,6 @@
 # S3 storage
 
-S3-compatible object storage holds all pipeline data in three buckets: bronze (raw), silver (cleaned and enriched) and gold (aggregated). Every recipe uses it.
+Reference: S3-compatible object storage holds all pipeline data in three buckets: bronze (raw), silver (cleaned and enriched) and gold (aggregated). Every recipe uses it.
 
 - The CLI uses [boto3](https://boto3.amazonaws.com/v1/documentation/api/latest/index.html) (`src/lakebench/s3/client.py`) to test connectivity, validate credentials, and create, size and empty buckets.
 - Before any Spark job runs, deploy validates the endpoint, authenticates and, unless told not to, creates the three buckets.
