@@ -7,7 +7,7 @@ exit codes are in the [CLI reference](cli-reference.md).
 ## Prerequisites
 
 - Cluster, CLI tools and S3 store:
-  [Getting Started](getting-started.md#prerequisites).
+  [Getting Started](getting-started.md#before-you-start).
 - The cluster checks, each with its fix:
   [Prerequisites](prerequisites.md).
 - The shared pieces a cluster admin installs once:
@@ -208,6 +208,27 @@ To replace the PVC:
 3. If a pod that mounts the claim is stuck Terminating on a lost node, the
    step says so. The claim goes once that pod does.
 
+## Local mode (no cluster)
+
+`lakebench init --local` writes a podman or docker config that runs against
+a Garage container on `localhost`:
+
+```bash
+lakebench init --local --scale 1
+lakebench deploy lakebench.yaml --local
+lakebench run lakebench.yaml --local --generate --yes
+lakebench destroy lakebench.yaml --local
+```
+
+- `--generate` fills bronze on the first local run. Later runs against the
+  same `--workdir` reuse it. You need `--generate` again only after
+  `destroy --remove-data` or a scale change.
+- Without `--generate` the pipeline runs on whatever bronze the workdir
+  holds. An empty workdir gives an empty pipeline.
+- Local mode is Iceberg and Customer 360 batch only. AML configs and
+  continuous mode are refused with an error naming the fix; see the
+  [Compatibility Matrix](compatibility-matrix.md#support-states).
+
 ## Checking Status
 
 ```bash
@@ -246,7 +267,7 @@ Grafana and prints its URL; `observability.grafana_route: false` skips it. See
 
 ```bash
 lakebench destroy my-config.yaml           # prompts for confirmation
-lakebench destroy my-config.yaml --force   # no prompt
+lakebench destroy my-config.yaml --yes     # no prompt
 ```
 
 Destroy is irreversible. Flags and exit codes: [destroy](cli-reference.md#destroy).

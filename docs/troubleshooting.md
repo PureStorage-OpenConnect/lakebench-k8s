@@ -6,6 +6,25 @@ Design background: [Internals](development.md#why-it-is-built-this-way).
 
 ---
 
+## A step of a first run fails
+
+The steps of [Getting Started](getting-started.md).
+
+- **Deploy fails partway.** Re-run it. `deploy` is idempotent: components
+  that already exist are skipped.
+- **Generate fails or times out.** The generator cannot resume and the
+  failed run left partial data in bronze. Re-run with
+  `lakebench generate lakebench.yaml --regenerate`, which clears the datagen
+  prefix first (without it `generate` exits 3), and raise the timeout with
+  `--timeout 14400` if needed.
+- **A pipeline stage fails.** Re-run that stage:
+  `lakebench run lakebench.yaml --stage silver-build`.
+- **The benchmark fails but the pipeline succeeded.** Trino may not be
+  healthy. Check with `lakebench status`, then re-run the benchmark alone:
+  `lakebench benchmark lakebench.yaml`.
+- **Start over.** `lakebench destroy lakebench.yaml --yes`, then
+  `lakebench deploy lakebench.yaml`.
+
 ## Config and versions
 
 ### A config is refused with "'...' was removed"

@@ -26,3 +26,22 @@ Before reading the numbers:
 | `scorecard.composite_qph` | query performance |
 | `stage_matrix` | per-stage breakdown |
 | `config_snapshot` | the exact configuration (scale, executors, memory, engine workers, every tuning parameter), to tie a difference to a change |
+
+## A worked comparison
+
+Run a second recipe under a different name, then read both reports. A name
+is one deployment, so the two configs need different names.
+
+```bash
+lakebench init --recipe hive-iceberg-spark-trino --endpoint http://your-s3-endpoint:80 -o lakebench-hive.yaml
+lakebench deploy lakebench-hive.yaml --yes
+lakebench run lakebench-hive.yaml --generate --yes
+lakebench report lakebench.yaml
+lakebench report lakebench-hive.yaml
+```
+
+Read the two HTML reports side by side. The Experiment section of each states
+the corpus, datagen image, components, maintenance, the stages and rules that
+ran, the benchmark query set id and, for AML batch runs, the alert set.
+Compare performance only when the corpus, the query set id and the alert set
+match, then apply the checks above.

@@ -617,7 +617,7 @@ Scratch PVCs for Spark shuffle data. Only needed with Portworx or similar CSI.
 | Field | Type | Default | Tier | Description |
 |---|---|---|---|---|
 | `platform.compute.postgres.storage` | string | `10Gi` | advanced | PVC size for PostgreSQL data. |
-| `platform.compute.postgres.storage_class` | string | `""` | advanced | StorageClass for PostgreSQL PVC. Empty = cluster default StorageClass (requires one to exist -- see [Prerequisites](getting-started.md#default-storageclass)). |
+| `platform.compute.postgres.storage_class` | string | `""` | advanced | StorageClass for PostgreSQL PVC. Empty = cluster default StorageClass (requires one to exist -- see [Prerequisites](getting-started.md#before-you-start)). |
 
 ### Platform -- Dependency server
 
@@ -1132,15 +1132,66 @@ The limits on Spark, Iceberg, Delta, Hive and Polaris versions are in
 
 ## Generating a Starter Config
 
-`lakebench init` writes a config with the keys a deployment tunes in it: see
-[Getting Started, step 1](getting-started.md#1-generate-a-configuration-file)
-for what it writes and [CLI Reference](cli-reference.md#init) for the flags.
-The lines a first run needs are live. The keys a deployment usually tunes
-follow in schema order, in sections opened by a banner, commented at their
-defaults, with a short note under each banner (lines starting `##` are
-guidance, lines starting `# ` are keys left at their defaults). Remove the leading `# ` from a
-key, and from the block lines above it, to set it. Every key it leaves out
-keeps its default and is described on this page.
+`lakebench init` writes a config with the keys a deployment tunes in it. The
+flags are in the [CLI Reference](cli-reference.md#init). The lines a first run
+needs are live. The keys a deployment usually tunes follow in schema order,
+in sections opened by a banner and a short note on what the section is for:
+the connection, the images, the stage sizes, the continuous window, datagen,
+the Trino sizing, scratch, observability and the benchmark. Every key it
+leaves out keeps its default and is described on this page.
+
+The file has three kinds of line, told apart by how they start:
+
+- A line with no `#` in front is set for this deployment.
+- A line starting `## ` is prose: a section banner or the description of the
+  key below it.
+- A line starting `# ` is a key left at its default, with its type or range
+  after it where that says something.
+
+This is an excerpt:
+
+```yaml
+## Written by `lakebench init`.
+##
+## Lines that start with '##' are guidance. Lines with no '#' in front are set
+## for this deployment. The keys a deployment usually tunes follow at their
+## defaults, commented out with '# ': remove the '# ' from the key, and from the
+## block lines above it, to set it. Every other key keeps its default; the
+## whole schema is described in docs/configuration.md, and
+## `lakebench config recipes` lists the recipes.
+
+name: my-first-lakehouse
+recipe: polaris-iceberg-spark-trino
+
+## ============================================================================
+## IMAGES
+## ============================================================================
+## Container images. Set these to your registry's copies; tags only, no digests.
+# images:
+#   datagen: "docker.io/sillidata/lb-datagen:latest"
+#   spark: "apache/spark:4.1.3-python3"
+
+# ...
+
+## ---- platform.storage ------------------------------------------------------
+## S3 endpoint, credentials and bucket names, and the scratch volumes
+## Spark and Trino spill to. Bucket names default to <name>-<layer>.
+  storage:
+    s3:
+      endpoint: "http://your-s3-endpoint:80"
+#       region: us-east-1
+```
+
+- To set a key, remove the `# ` from its line and from the block lines above
+  it. A key left at its default is the YAML line with `# ` in front, so
+  nothing else changes.
+- Keys that follow the deployment name, such as the bucket names, are written
+  with the name filled in. Keys the run sizes when they are unset, such as the
+  datagen `parallelism`, `cpu` and `memory`, say so in the section note;
+  leave them commented to keep the automatic sizing.
+- For virtual-hosted bucket addressing (like AWS S3), set
+  `path_style: false`. For MinIO and FlashBlade leave it `true`, the
+  default.
 
 ### Converting an older config
 
