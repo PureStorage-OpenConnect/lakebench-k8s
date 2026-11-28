@@ -275,14 +275,17 @@ def test_w6_priority_split_and_missing_watchlist(spark, tmp_path, monkeypatch):
             # Karen) passes 0.85: that is a namesake false positive, which
             # the decoys exist to charge to precision.
             ("p3", 5, 103, t(2023, 2, 5, 9), 30_000.0, "Elena Fatima Rodriguez"),
+            # A small payment alone, from another customer.
+            ("p4", 6, 102, t(2023, 2, 7, 9), 900.0, "Elena Karen Rodriguez"),
         ],
     )
     got = sorted(
         (r["entity_id"], r["related_txn_ids"], r["priority"])
         for r in dr.w6_pep_counterparty(txns, silver_entities=entities, run_id="r").collect()
     )
-    # Every PEP payment alerts; the $10,000 line only sets priority.
-    assert got == [(4, ["p1"], "MED"), (4, ["p2"], "LOW")]
+    # Every PEP payment alerts; the $10,000 line only sets priority, from the
+    # case's largest payment: p1 and p2 are one case.
+    assert got == [(4, ["p1", "p2"], "MED"), (6, ["p4"], "LOW")]
     monkeypatch.setenv("LB_FINANCIAL_WATCHLIST_PATH", str(tmp_path / "missing.parquet"))
     with pytest.raises(dr.RuleSkipped) as e:
         dr.w6_pep_counterparty(txns, silver_entities=entities, run_id="r")
@@ -322,11 +325,11 @@ def test_tm_truth_is_rule_aware_for_screening_exposures(spark):
     assert truth == {"a6": True, "a1": False, "a2": True}
 
 
-def test_w6_repeat_payments_form_one_case_per_window(spark, tmp_path, monkeypatch):
-    """An originator's payments to one PEP inside a case window are one alert
-    listing them all, dated at the first, with the priority of the largest;
-    a payment in the next window, another originator and another entry are
-    separate alerts."""
+def test_w6_repeat_payments_form_one_case_per_relationship(spark, tmp_path, monkeypatch):
+    """An originator's payments to one PEP are one alert over the whole
+    history, listing them all, dated at the first, with the priority of the
+    largest; another originator is a separate alert. With a case window the
+    same payments split at the window the continuous pass uses."""
     import detection_rules as dr
 
     path = str(tmp_path / "watchlist.parquet")
@@ -347,19 +350,22 @@ def test_w6_repeat_payments_form_one_case_per_window(spark, tmp_path, monkeypatc
         ],
     )
     rows = dr.w6_pep_counterparty(txns, silver_entities=entities, run_id="r").collect()
-    got = sorted(
-        (r["entity_id"], sorted(r["related_txn_ids"]), r["priority"], r["alert_ts"]) for r in rows
-    )
-    assert [g[:3] for g in got] == [
-        (4, ["r1", "r2", "r3"], "MED"),
-        (4, ["r4"], "LOW"),
-        (5, ["r5"], "LOW"),
-    ]
-    case = next(r for r in rows if len(r["related_txn_ids"]) == 3)
+    got = sorted((r["entity_id"], sorted(r["related_txn_ids"]), r["priority"]) for r in rows)
+    assert got == [(4, ["r1", "r2", "r3", "r4"], "MED"), (5, ["r5"], "LOW")]
+    case = next(r for r in rows if r["entity_id"] == 4)
     assert abs(case["alert_ts"] - (start + dt.timedelta(days=1))) <= dt.timedelta(days=1)
-    assert case["evidence"]["txn_total"] == "3"
+    assert case["evidence"]["txn_total"] == "4"
     assert case["evidence"]["max_amount_usd"].startswith("25000")
     assert "txns_truncated" not in case["evidence"]
+
+    windowed = dr.w6_pep_counterparty(
+        txns, silver_entities=entities, run_id="r", case_window_days=win
+    ).collect()
+    assert sorted((r["entity_id"], sorted(r["related_txn_ids"])) for r in windowed) == [
+        (4, ["r1", "r2", "r3"]),
+        (4, ["r4"]),
+        (5, ["r5"]),
+    ]
 
 
 def test_w5_a_long_relationship_is_not_truncated(spark, tmp_path, monkeypatch):

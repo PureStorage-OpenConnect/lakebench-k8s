@@ -2283,10 +2283,11 @@ def _normalize_name_expr(col_name: str) -> str:
 #: (sorting removes it), and rejects a different middle name in a typical
 #: three-token name. Not tuned to the planted variants' recall.
 SCREEN_SIMILARITY_MIN = 0.85
-#: Width of a screening case: one alert covers an originator's payments to one
-#: beneficiary matching one list entry within a window this long, so a repeat
-#: payer raises one alert a month, not one per payment. Tumbling from the
-#: epoch, which lets the continuous pass recompute whole windows.
+#: Width of a continuous screening case in days. A batch case is one
+#: originator's payments to one beneficiary matching one list entry over the
+#: whole history; a case that grows with every tick would need that history
+#: re-read each tick, so the continuous pass cuts it into windows this long
+#: (tumbling from the epoch), which it can recompute from the window alone.
 SCREEN_CASE_WINDOW_DAYS = 30
 #: Most prior payments a rescreen alert lists as related transactions.
 RESCREEN_MAX_RELATED = 200
@@ -2493,22 +2494,34 @@ def screen_case_window_us() -> int:
     return SCREEN_CASE_WINDOW_DAYS * 86_400 * 1_000_000
 
 
-def _screen_alerts(hits: DataFrame, rule_id: str, alert_type: str, run_id: str, score, priority):
+def _screen_alerts(
+    hits: DataFrame,
+    rule_id: str,
+    alert_type: str,
+    run_id: str,
+    score,
+    priority,
+    case_window_days: int | None = None,
+):
     """gold.alerts rows for per-transaction screening hits: one alert per
     case, a case being one originator's payments to one beneficiary that
-    match one list entry within one SCREEN_CASE_WINDOW_DAYS window (tumbling
-    from the epoch, so a continuous pass recomputes exactly the windows of
-    its new payments). Each payment is first assigned its best-matching
-    entry. ``priority`` is a str or a Column over ``max_amount_usd``, the
-    case's largest payment."""
+    match one list entry, over the whole history or, with
+    ``case_window_days``, within one window of that many days (tumbling from
+    the epoch). Each payment is first assigned its best-matching entry.
+    ``priority`` is a str or a Column over ``max_amount_usd``, the case's
+    largest payment."""
     best = Window.partitionBy("uetr").orderBy(col("similarity").desc(), col("list_id"))
     h = (
         hits.withColumn("_rn", row_number().over(best))
         .filter(col("_rn") == 1)
-        .withColumn("_win", expr(f"floor(unix_micros(txn_timestamp) / {screen_case_window_us()})"))
         .withColumn("_usd", expr("coalesce(txn_amount_usd, txn_amount)"))
     )
-    cases = h.groupBy("entity_id", "beneficiary_id", "list_id", "_win").agg(
+    keys = ["entity_id", "beneficiary_id", "list_id"]
+    if case_window_days:
+        width = int(case_window_days) * 86_400 * 1_000_000
+        h = h.withColumn("_win", expr(f"floor(unix_micros(txn_timestamp) / {width})"))
+        keys.append("_win")
+    cases = h.groupBy(*keys).agg(
         collect_list(struct(col("txn_timestamp"), col("uetr"))).alias("_txns"),
         max_(col("similarity")).alias("similarity"),
         min_(col("list_version")).alias("list_version"),
@@ -2569,6 +2582,7 @@ def w5_sanctions_match(
     run_id: str = "unknown",
     screen_base: DataFrame | None = None,
     rescreen: bool = True,
+    case_window_days: int | None = None,
 ) -> DataFrame:
     """Sanctions screen: payments to a party on the corpus sanctions list.
 
@@ -2580,8 +2594,8 @@ def w5_sanctions_match(
 
     - Transaction screen: each payment is screened against the entries
       listed on or before its date; an originator's payments to one
-      beneficiary matching one entry within a SCREEN_CASE_WINDOW_DAYS
-      window raise one alert, dated at the first, listing them all.
+      beneficiary matching one entry raise one alert, dated at the first,
+      listing them all (``case_window_days`` cuts it into windows).
     - Rescreen: when a list version is published, the counterparty base is
       screened against the entries it adds; payments made to a newly listed
       party before its listing raise one alert per (customer, counterparty,
@@ -2592,7 +2606,9 @@ def w5_sanctions_match(
     matching, the country as the only secondary identifier.
 
     ``rescreen=False`` (continuous) runs the transaction screen only: a
-    rescreen alert reads a counterparty's whole payment history.
+    rescreen alert reads a counterparty's whole payment history. Continuous
+    also passes ``case_window_days``: a case over the whole history would
+    grow with every tick and need that history re-read.
     """
     customers, hits = _screen_hits(silver_txns, silver_entities, screen_base, "sanctions", "W5")
     listed_ts = expr("cast(listed_date as timestamp)")
@@ -2604,6 +2620,7 @@ def w5_sanctions_match(
         run_id,
         lit(0.5) + lit(0.45) * col("similarity"),
         "HIGH",
+        case_window_days,
     )
     if not rescreen:
         return _customers_only(txn_alerts, customers)
@@ -2670,6 +2687,7 @@ def w6_pep_counterparty(
     silver_entities: DataFrame | None = None,
     run_id: str = "unknown",
     screen_base: DataFrame | None = None,
+    case_window_days: int | None = None,
 ) -> DataFrame:
     """PEP screen: payments to a party on the corpus PEP list, by the same
     fuzzy screen as W5 (transaction screen only).
@@ -2689,6 +2707,7 @@ def w6_pep_counterparty(
         run_id,
         lit(0.3) + lit(0.4) * col("similarity"),
         when(col("max_amount_usd") >= lit(PEP_MIN_USD), lit("MED")).otherwise(lit("LOW")),
+        case_window_days,
     )
     return _customers_only(alerts, customers)
 

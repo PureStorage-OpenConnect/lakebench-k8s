@@ -102,6 +102,7 @@ from common import (
     table_exists,
     ttd_line,
 )
+from detection_rules import SCREEN_CASE_WINDOW_DAYS
 from gold_finalize_financial import (
     DDL_ALERTS,
     DDL_CLUSTERS,
@@ -203,9 +204,14 @@ CONTINUOUS_RULES = (
 # new rows. Batch W4 keeps one alert per entity.
 # Continuous W5 is the transaction screen only: a rescreen alert reads a
 # counterparty's whole payment history, so rescreening is batch only.
+# Continuous W5 and W6 cut a case (an originator's payments to one
+# beneficiary matching one list entry) into windows, because a case over the
+# whole history would grow every tick and need that history re-read; batch
+# keeps one alert per relationship.
 CONTINUOUS_RULE_OVERRIDES = {
     "W4_risk_propagation": {"alert_window_hours": 7 * 24},
-    "W5_sanctions_match": {"rescreen": False},
+    "W5_sanctions_match": {"rescreen": False, "case_window_days": SCREEN_CASE_WINDOW_DAYS},
+    "W6_pep_counterparty": {"case_window_days": SCREEN_CASE_WINDOW_DAYS},
 }
 # Rules deliberately not run in continuous mode, recorded as 'skipped' so
 # their typologies render "not run" rather than a false 0% recall.

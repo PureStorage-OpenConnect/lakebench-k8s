@@ -39,13 +39,16 @@ continuous W4 raises one alert per entity per week, batch W4 one per entity.
   scoring, date of birth or identifier matching.
 - W6 screens every payment; its amount cut sets only priority, so its recall
   measures the screen, not the amount distribution.
-- A case is one alert: an originator's payments to one beneficiary that match
-  one list entry within a 30-day window (tumbling from the epoch). It lists every
-  payment, is dated at the first, and takes the best similarity. W6 priority is
-  MED when the case's largest payment is $10,000 or more. A repeat payer to a
-  namesake therefore raises one alert a month, not one per payment, and the
-  alert count is a count of cases. Recall is unchanged: it asks whether a
-  planted payment appears in any alert.
+- A case is one alert: an originator's payments to one beneficiary that
+  match one list entry. It lists every payment, is dated at the first, and
+  takes the best similarity. W6 priority is MED when the case's largest
+  payment is $10,000 or more. A repeat payer to a namesake therefore raises
+  one alert, not one per payment, and the alert count is a count of
+  relationships. Continuous gold cuts a case into 30-day windows (tumbling
+  from the epoch), because a case that grew every tick would need its whole
+  history re-read, so a continuous run raises more alerts than a batch run
+  on the same payments. Recall is unchanged: it asks whether a planted
+  payment appears in any alert.
 
 **Path caps.** W3 and W17 are recorded `skipped` (`path-cap`) when their path
 search would not fit the job's scratch (budget in

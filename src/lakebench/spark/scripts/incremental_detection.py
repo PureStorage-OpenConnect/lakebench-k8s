@@ -19,7 +19,8 @@ every continuous rule is local in event time:
 - W5 and W6 (continuous: the transaction screen only, no rescreen): one
   alert per case, an originator's payments to one beneficiary matching one
   list entry in one ``SCREEN_CASE_WINDOW_DAYS`` window (tumbling from the
-  epoch), screened against a watchlist fixed for the run, so a case reads
+  epoch; batch cases span the whole history, so batch and continuous alert
+  counts differ), screened against a watchlist fixed for the run, so a case reads
   only its window's payments and their parties' entity rows.
   silver_stream commits a batch's entities after its transactions, so the
   days whose payments had a party with no entity row yet are screened again
@@ -870,10 +871,12 @@ def _carry(inc, rule_id: str, txns: DataFrame, entities) -> None:
 
 
 def _screen(rule_id: str):
-    """W5 or W6, one alert per case (an originator's payments to one
-    beneficiary matching one list entry in one SCREEN_CASE_WINDOW_DAYS
-    window, alert_ts the first payment): a pass screens the whole windows
-    that hold payments in the cut, and replaces the alerts dated in them."""
+    """W5 or W6, one alert per case, a case being an originator's payments to
+    one beneficiary matching one list entry in one SCREEN_CASE_WINDOW_DAYS
+    window (batch cases span the whole history; a continuous case that grew
+    every tick would need that history re-read), alert_ts the first payment:
+    a pass screens the whole windows that hold payments in the cut, and
+    replaces the alerts dated in them."""
 
     def run(inc, txns, p, prior, mode, cut):
         from detection_rules import get_rule, screen_case_window_us
