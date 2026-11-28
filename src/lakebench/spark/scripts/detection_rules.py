@@ -2347,6 +2347,23 @@ def _entity_country_frame(silver_entities: DataFrame) -> DataFrame:
     )
 
 
+def _initials_consistent_expr(a: str, b: str) -> str:
+    """True when every single-letter token of one name is the first letter of
+    some token of the other. A middle initial then matches a middle name that
+    starts with it (K matches Kofi) and never one that does not (O against
+    Kofi), which edit distance alone cannot tell apart: an initial against a
+    four-letter middle name is three edits over about twenty characters, a
+    similarity of exactly the cut."""
+
+    def covered(x: str, y: str) -> str:
+        return (
+            f"forall(filter({x}, t -> length(t) = 1), "
+            f"t -> exists({y}, w -> substring(w, 1, 1) = t))"
+        )
+
+    return f"{covered(a, b)} and {covered(b, a)}"
+
+
 def screen_counterparties(names: DataFrame, watchlist: DataFrame) -> DataFrame:
     """Fuzzy-screen distinct counterparties against watchlist entries.
 
@@ -2354,7 +2371,9 @@ def screen_counterparties(names: DataFrame, watchlist: DataFrame) -> DataFrame:
     bronze watchlist rows. A counterparty matches an entry when one of the
     entry's names (primary or alias) has similarity >= SCREEN_SIMILARITY_MIN
     to it and the entry's country, when it has one, is the counterparty's
-    country (the secondary identifier that separates namesakes abroad).
+    country (the secondary identifier that separates namesakes abroad). A
+    single-letter name token must be the first letter of a token on the other
+    side, so a middle initial matches only a middle name it begins.
 
     Returns (rptd_beneficiary_name, bene_country, list_id, list_version,
     version_published_date, listed_date, similarity, match_mode) with the best
@@ -2374,7 +2393,7 @@ def screen_counterparties(names: DataFrame, watchlist: DataFrame) -> DataFrame:
         wl_names.withColumn("wl_tokens", expr(_name_tokens_expr("wl_name")))
         .withColumn("wl_key", expr("array_join(wl_tokens, ' ')"))
         .withColumn("block", explode(expr(_block_keys_expr("wl_tokens"))))
-        .drop("wl_tokens", "wl_name")
+        .drop("wl_name")
         .distinct()
     )
     cp = (
@@ -2385,7 +2404,6 @@ def screen_counterparties(names: DataFrame, watchlist: DataFrame) -> DataFrame:
     )
     cand = (
         cp.withColumn("block", explode(expr(_block_keys_expr("cp_tokens"))))
-        .drop("cp_tokens")
         .join(broadcast(wl_keyed), "block", "inner")
         .drop("block")
         .distinct()
@@ -2398,6 +2416,8 @@ def screen_counterparties(names: DataFrame, watchlist: DataFrame) -> DataFrame:
         .withColumn("similarity", sim.cast("double"))
         .filter(col("similarity") >= lit(SCREEN_SIMILARITY_MIN))
         .filter(col("wl_country").isNull() | (col("wl_country") == col("bene_country")))
+        .filter(expr(_initials_consistent_expr("cp_tokens", "wl_tokens")))
+        .drop("cp_tokens", "wl_tokens")
     )
     best = Window.partitionBy("rptd_beneficiary_name", "bene_country", "list_id").orderBy(
         col("similarity").desc()

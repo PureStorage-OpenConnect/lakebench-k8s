@@ -33,6 +33,8 @@ continuous W4 raises one alert per entity per week, batch W4 one per entity.
 - Soundex codes of token pairs only block candidate pairs.
 - A match is Levenshtein similarity of at least 0.85 over normalised,
   token-sorted names.
+- A single-letter name token must begin a token of the other name, so an initial
+  matches only a name that begins with that letter.
 - The entry's country is the only secondary identifier. There is no phonetic
   scoring, date of birth or identifier matching.
 - W6 screens every payment; its amount cut sets only priority, so its recall

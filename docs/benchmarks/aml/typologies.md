@@ -65,9 +65,8 @@ that party. `injection_parameters` holds `list_id`, `list_version`,
 
 Recall and precision are computed as for the behavioural rules.
 Transaction-level precision is weighted by payments, so one heavily paid world
-entity whose name sits near a list entry can dominate it (world persons carry
-a middle initial, list entries a full middle name). Read it beside the alert
-count.
+entity whose name sits near a list entry can dominate it. Read it beside the
+alert count.
 
 ## 3.9 Planting shapes and baseline timing
 
