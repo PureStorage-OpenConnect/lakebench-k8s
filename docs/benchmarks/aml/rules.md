@@ -20,7 +20,7 @@ continuous W4 raises one alert per entity per week, batch W4 one per entity.
 | `W3_round_tripping` | funds returning to the originator through 2 to 5 transfers within 30 days | `cycle` | `W3_CYCLE` | `W3_LONG_CYCLE` | 4 hops | batch, continuous |
 | `W4_risk_propagation` | pass-through of 80% or more within 6 h | `rapid_layering` | `W4_FAST_PASS_THROUGH` | `W4_MULTI_CHAIN` | 3 chains | batch, continuous |
 | `W5_sanctions_match` | fuzzy screen of payment beneficiaries against the corpus's dated sanctions list, at payment time and as a rescreen when a list version is published | `sanctions_match` | `W5_SANCTIONS_HIT` | `W5_EXACT`, `W5_FUZZY`, `W5_RESCREEN` | -- | batch, continuous (transaction screen only) |
-| `W6_pep_counterparty` | the same screen against the PEP list; MED priority at $10,000 or more, LOW below | `pep_match` | `W6_PEP_HIT` | `W6_EXACT`, `W6_FUZZY` | -- | batch, continuous |
+| `W6_pep_counterparty` | the same screen against the PEP list; MED priority when a case's largest payment is $10,000 or more, LOW below | `pep_match` | `W6_PEP_HIT` | `W6_EXACT`, `W6_FUZZY` | -- | batch, continuous |
 | `W7_cross_border_high_risk` | cross-border payments into a FATF black or grey list country or a synthetic high-risk corridor country ([3.9](typologies.md#39-planting-shapes-and-baseline-timing)) | `corridor_high_risk` | `W7_HIGH_RISK_CORRIDOR` | `W7_FATF_BLACK`, `W7_FATF_GREY`, `W7_SYNTHETIC_CORRIDOR` | -- | batch |
 | `W8_dormant_reactivation` | a payment of $5,000 or more from a customer account idle for 90 days or more | `dormant_reactivation` | `W8_DORMANCY_GAP` | none | -- | batch |
 | `W17_layering_chain` | open chains of 3 to 6 transfers, each forwarding 80 to 100% of the previous within 7 days | `stack` | `W17_CHAIN` | `W17_LONG_CHAIN` | 5 hops | batch, continuous |
@@ -39,6 +39,13 @@ continuous W4 raises one alert per entity per week, batch W4 one per entity.
   scoring, date of birth or identifier matching.
 - W6 screens every payment; its amount cut sets only priority, so its recall
   measures the screen, not the amount distribution.
+- A case is one alert: an originator's payments to one beneficiary that match
+  one list entry within a 30-day window (tumbling from the epoch). It lists every
+  payment, is dated at the first, and takes the best similarity. W6 priority is
+  MED when the case's largest payment is $10,000 or more. A repeat payer to a
+  namesake therefore raises one alert a month, not one per payment, and the
+  alert count is a count of cases. Recall is unchanged: it asks whether a
+  planted payment appears in any alert.
 
 **Path caps.** W3 and W17 are recorded `skipped` (`path-cap`) when their path
 search would not fit the job's scratch (budget in

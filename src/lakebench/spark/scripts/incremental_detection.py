@@ -17,8 +17,10 @@ every continuous rule is local in event time:
   matched pair lies within ``velocity_hours``, and a window's alert reads
   only that window's pairs.
 - W5 and W6 (continuous: the transaction screen only, no rescreen): one
-  alert per payment, screened against a watchlist fixed for the run, so a
-  payment's alert reads only that payment and its parties' entity rows.
+  alert per case, an originator's payments to one beneficiary matching one
+  list entry in one ``SCREEN_CASE_WINDOW_DAYS`` window (tumbling from the
+  epoch), screened against a watchlist fixed for the run, so a case reads
+  only its window's payments and their parties' entity rows.
   silver_stream commits a batch's entities after its transactions, so the
   days whose payments had a party with no entity row yet are screened again
   on the next pass (at most MAX_CARRY_PASSES passes in a row). A later change to an entity's country does
@@ -868,11 +870,13 @@ def _carry(inc, rule_id: str, txns: DataFrame, entities) -> None:
 
 
 def _screen(rule_id: str):
-    """W5 or W6, one alert per payment (alert_ts its timestamp): a pass
-    screens only the payments in the cut."""
+    """W5 or W6, one alert per case (an originator's payments to one
+    beneficiary matching one list entry in one SCREEN_CASE_WINDOW_DAYS
+    window, alert_ts the first payment): a pass screens the whole windows
+    that hold payments in the cut, and replaces the alerts dated in them."""
 
     def run(inc, txns, p, prior, mode, cut):
-        from detection_rules import get_rule
+        from detection_rules import get_rule, screen_case_window_us
 
         fn = get_rule(rule_id)
         params = {k: v for k, v in p.items() if k != "screen_base"}
@@ -882,21 +886,22 @@ def _screen(rule_id: str):
             _carry(inc, rule_id, txns, p.get("silver_entities"))
             steps = [("alerts", lambda w: fn(txns, **params), _us(col("alert_ts")))]
         elif mode == "region":
-            new_txns = _within(txns, cut)
             # Days whose payments' parties are not all known yet: screened
             # again next pass.
-            _carry(inc, rule_id, new_txns, p.get("silver_entities"))
+            _carry(inc, rule_id, _within(txns, cut), p.get("silver_entities"))
+            affected = widen(cut, 0, 0, screen_case_window_us())
+            window_txns = _within(txns, affected)
 
             def alerts(w):
-                new = fn(new_txns, **params)
+                new = fn(window_txns, **params)
                 return (
-                    inc.prior(rule_id, "alerts", cut)
-                    .filter(~_in(_us(col("alert_ts")), cut))
+                    inc.prior(rule_id, "alerts", affected)
+                    .filter(~_in(_us(col("alert_ts")), affected))
                     .unionByName(new)
                 )
 
-            steps = [("alerts", alerts, _us(col("alert_ts")), cut)]
-            bounds = _bounds(cut, cut, cut, write=cut)
+            steps = [("alerts", alerts, _us(col("alert_ts")), affected)]
+            bounds = _bounds(cut, affected, affected, write=affected)
         return (lambda s: s["alerts"]), steps, bounds
 
     return run
@@ -912,8 +917,10 @@ def _rule_read_reach(rule_id: str, p: dict):
     would have read from silver. The formulas mirror each planner's read
     span; keep them in step with the planners above."""
     if rule_id in ("W5_sanctions_match", "W6_pep_counterparty"):
-        # read == cut.
-        return 0, 0, 1
+        # read == write == the cut aligned out to whole case windows.
+        from detection_rules import screen_case_window_us
+
+        return 0, 0, screen_case_window_us()
     if rule_id == "W2_structuring":
         window = int(p["window_hours"]) * HOUR_US
         return 2 * window, 2 * window, window

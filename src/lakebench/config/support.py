@@ -92,8 +92,9 @@ MODE_NOTES: dict[tuple[str, str], str] = {
         f"AML continuous runs detection rules {_rule_ids(AML_CONTINUOUS_RULES)} each tick "
         f"and records {_rule_ids(AML_CONTINUOUS_SKIPPED_RULES)} as not run (from 1.7.1; "
         "earlier records name the rules they ran). W4 raises one alert per entity per "
-        "week, and W5 screens payments as they arrive, with no rescreen of earlier "
-        "payments when a list version is published. Its results "
+        "week, and W5 and W6 raise one alert per originator, beneficiary and list "
+        "entry per 30-day window, screening payments as they arrive, with no "
+        "rescreen of earlier payments when a list version is published. Its results "
         "depend on when detection ran relative to arrival, so two continuous runs "
         "cannot show the same results."
     ),

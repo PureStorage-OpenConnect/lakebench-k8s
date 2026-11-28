@@ -320,3 +320,70 @@ def test_tm_truth_is_rule_aware_for_screening_exposures(spark):
         for r in tm.build_alert_inputs(spark, alerts, entities, manifest, params).collect()
     }
     assert truth == {"a6": True, "a1": False, "a2": True}
+
+
+def test_w6_repeat_payments_form_one_case_per_window(spark, tmp_path, monkeypatch):
+    """An originator's payments to one PEP inside a case window are one alert
+    listing them all, dated at the first, with the priority of the largest;
+    a payment in the next window, another originator and another entry are
+    separate alerts."""
+    import detection_rules as dr
+
+    path = str(tmp_path / "watchlist.parquet")
+    _watchlist(spark).write.parquet(path)
+    monkeypatch.setenv("LB_FINANCIAL_WATCHLIST_PATH", path)
+    t = dt.datetime
+    win = 30
+    epoch = t(1970, 1, 1)
+    start = epoch + dt.timedelta(days=(t(2023, 3, 1) - epoch).days // win * win + win)
+    txns, entities = _txns_entities(
+        spark,
+        [
+            ("r1", 4, 102, start + dt.timedelta(days=1), 900.0, "Elena Karen Rodriguez"),
+            ("r2", 4, 102, start + dt.timedelta(days=3), 25_000.0, "Rodriguez Elena Karen"),
+            ("r3", 4, 102, start + dt.timedelta(days=5), 700.0, "Elena Karen Rodriguez"),
+            ("r4", 4, 102, start + dt.timedelta(days=win + 1), 800.0, "Elena Karen Rodriguez"),
+            ("r5", 5, 102, start + dt.timedelta(days=2), 800.0, "Elena Karen Rodriguez"),
+        ],
+    )
+    rows = dr.w6_pep_counterparty(txns, silver_entities=entities, run_id="r").collect()
+    got = sorted(
+        (r["entity_id"], sorted(r["related_txn_ids"]), r["priority"], r["alert_ts"]) for r in rows
+    )
+    assert [g[:3] for g in got] == [
+        (4, ["r1", "r2", "r3"], "MED"),
+        (4, ["r4"], "LOW"),
+        (5, ["r5"], "LOW"),
+    ]
+    case = next(r for r in rows if len(r["related_txn_ids"]) == 3)
+    assert abs(case["alert_ts"] - (start + dt.timedelta(days=1))) <= dt.timedelta(days=1)
+    assert case["evidence"]["txn_total"] == "3"
+    assert case["evidence"]["max_amount_usd"].startswith("25000")
+    assert "txns_truncated" not in case["evidence"]
+
+
+def test_w5_a_long_relationship_is_not_truncated(spark, tmp_path, monkeypatch):
+    """A case lists every payment it holds: the screening evidence is never
+    capped, so scoring does not mark W5 recall as bounded by the cap."""
+    import detection_rules as dr
+
+    path = str(tmp_path / "watchlist.parquet")
+    _watchlist(spark).write.parquet(path)
+    monkeypatch.setenv("LB_FINANCIAL_WATCHLIST_PATH", path)
+    base = dt.datetime(2023, 3, 1)
+    n = dr.RESCREEN_MAX_RELATED + 50
+    txns, entities = _txns_entities(
+        spark,
+        [
+            (f"h{i:04d}", 1, 100, base + dt.timedelta(minutes=i), 100.0, "Mohammed Albert Hassan")
+            for i in range(n)
+        ],
+    )
+    rows = [
+        r
+        for r in dr.w5_sanctions_match(txns, silver_entities=entities, run_id="r").collect()
+        if r["alert_type"] == "sanctions_match"
+    ]
+    (case,) = rows
+    assert len(case["related_txn_ids"]) == n
+    assert "txns_truncated" not in case["evidence"]
