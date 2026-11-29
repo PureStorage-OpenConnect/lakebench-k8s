@@ -63,9 +63,9 @@ COVERAGE_FLOOR = 0.95
 
 def _reads_a_table(stage: str, mode: str) -> bool:
     """Whether *stage* reads a lakehouse table (not raw files). Bronze reads
-    raw files; batch silver reads bronze's raw Parquet and batch gold reads
+    raw files; batch and loop silver read bronze's raw Parquet and gold reads
     the silver table; continuous silver and gold read tables."""
-    return stage == "gold" or (stage == "silver" and mode != "batch")
+    return stage == "gold" or (stage == "silver" and mode not in ("batch", "loop"))
 
 
 def _iso(epoch: Any) -> str | None:

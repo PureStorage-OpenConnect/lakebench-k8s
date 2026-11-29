@@ -1045,7 +1045,7 @@ class PipelineBenchmark:
 
     run_id: str
     deployment_name: str
-    pipeline_mode: str  # "batch" or "sustained"
+    pipeline_mode: str  # "batch", "sustained" or "loop"
     start_time: datetime
     end_time: datetime | None = None
 
@@ -2116,7 +2116,7 @@ class PipelineBenchmark:
             "config_snapshot": self.config_snapshot,
         }
         # Mode-specific top-level flags
-        if self.pipeline_mode == "batch":
+        if self.pipeline_mode in ("batch", "loop"):
             d["scale_ratio"] = ratio_out(self.scale_ratio, 3)
         else:
             d["ingest_ratio"] = (
@@ -2281,6 +2281,15 @@ _STREAMING_MAP: dict[str, str] = {
     "silver-stream": "silver",
     "gold-refresh": "gold",
 }
+
+
+def _pipeline_mode_name(run: PipelineMetrics, snapshot: dict[str, Any]) -> str:
+    """The record's ``pipeline_mode``: ``sustained`` when streaming jobs ran,
+    ``loop`` for a loop run, else ``batch``."""
+    if run.streaming:
+        return "sustained"
+    inputs = snapshot.get("experiment_inputs") or {}
+    return "loop" if (inputs.get("run_mode") or inputs.get("mode")) == "loop" else "batch"
 
 
 def build_pipeline_benchmark(
@@ -2625,7 +2634,7 @@ def build_pipeline_benchmark(
     benchmark = PipelineBenchmark(
         run_id=run.run_id,
         deployment_name=run.deployment_name,
-        pipeline_mode="sustained" if run.streaming else "batch",
+        pipeline_mode=_pipeline_mode_name(run, snapshot),
         start_time=run.start_time,
         end_time=run.end_time,
         stages=stages,

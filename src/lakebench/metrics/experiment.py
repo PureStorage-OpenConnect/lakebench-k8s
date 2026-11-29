@@ -194,7 +194,10 @@ def experiment_inputs(
     record later with a newer validation record must not change what the run
     was stamped with.
     """
+    from lakebench.config.support import canonical_mode
+
     arch = cfg.architecture
+    mode_of_run = canonical_mode(run_mode) if run_mode else canonical_mode(arch.pipeline.mode)
     workload = arch.workload
     dg = workload.datagen
     schema = workload.schema_type.value
@@ -223,6 +226,12 @@ def experiment_inputs(
             "retention_workload": workload.retention_workload,
             "retention_months": workload.retention_months,
         }
+        # Only a loop run's id carries the loop settings, so the ids of batch
+        # and continuous runs are the ones recorded before loop mode existed.
+        from lakebench.config.schema import LoopConfig
+
+        if mode_of_run == "loop":
+            params["loop"] = (workload.loop or LoopConfig()).model_dump(mode="json")
         params_id = _short_hash(params)
     else:
         # The id hashes the declared overrides, as before, so runs recorded
@@ -256,7 +265,6 @@ def experiment_inputs(
     # "spark executor overrides" and "spark driver overrides"), only when set
     # and not for --local (no executors). Executor counts are keyed as in
     # config_snapshot.spark.executor_overrides, for the run's mode only.
-    from lakebench.config.support import canonical_mode
     from lakebench.modules.pipeline_engines.spark.job import (
         BATCH_JOB_TYPES,
         EXECUTOR_OVERRIDE_FIELDS,
@@ -264,7 +272,6 @@ def experiment_inputs(
         executor_override,
     )
 
-    mode_of_run = canonical_mode(run_mode) if run_mode else canonical_mode(arch.pipeline.mode)
     job_types = STREAMING_JOB_TYPES if mode_of_run == "continuous" else BATCH_JOB_TYPES
     executor_overrides = (
         {
@@ -878,7 +885,7 @@ def build_experiment(metrics: Any) -> dict[str, Any] | None:
     limits["bound_kinds"] = sorted({kind for kind, _line in entries})
     from lakebench.metrics.attribution import attribution, headroom_pct
 
-    headroom = headroom_pct(metrics) if mode == "batch" else None
+    headroom = headroom_pct(metrics) if mode in ("batch", "loop") else None
     if headroom is not None:
         # Diagnostic: how close each stage came to the per-job timeout.
         limits["headroom_pct"] = headroom
@@ -935,7 +942,7 @@ def build_experiment(metrics: Any) -> dict[str, Any] | None:
         mode=mode,
         pre_benchmark_maintenance=mcfg.get("pre_benchmark_maintenance"),
         compaction_enabled=mcfg.get("compaction_enabled"),
-        stopped=getattr(pb, "maintenance_stopped", False) if mode == "batch" else False,
+        stopped=getattr(pb, "maintenance_stopped", False) if mode in ("batch", "loop") else False,
         outcomes=[] if local else getattr(metrics, "maintenance_outcomes", None),
     )
     dg = _datagen(metrics, inputs)
@@ -1015,7 +1022,7 @@ def build_experiment(metrics: Any) -> dict[str, Any] | None:
     if investigators is not None:
         exp["investigators"] = investigators
     # Diagnostic, AML batch only: where gold-finalize's time went.
-    gold_attribution = attribution(metrics) if mode == "batch" else None
+    gold_attribution = attribution(metrics) if mode in ("batch", "loop") else None
     if gold_attribution is not None:
         exp["attribution"] = gold_attribution
     return exp
@@ -1123,7 +1130,11 @@ def planned_experiment(cfg: Any) -> dict[str, Any]:
     from lakebench.metrics.maintenance_policy import MAINTENANCE_POLICY_ID, effective_maintenance
 
     inputs = experiment_inputs(cfg)
-    mode = "sustained" if inputs.get("mode") in ("sustained", "continuous") else "batch"
+    configured = inputs.get("mode")
+    if configured in ("sustained", "continuous"):
+        mode = "sustained"
+    else:
+        mode = "loop" if configured == "loop" else "batch"
     arch = inputs["architecture"]
     mcfg = inputs["maintenance_config"]
     return {

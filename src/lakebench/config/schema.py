@@ -269,6 +269,8 @@ class PipelineMode(str, Enum):
     - continuous: concurrent jobs over a corpus that keeps arriving, with
       periodic gold recomputation (bronze-ingest + silver-stream +
       gold-refresh)
+    - loop: the AML workload run as a sequence of iterations over a growing
+      corpus, each one the batch pipeline over one more month
 
     ``continuous`` is the canonical name. ``sustained`` is the alias: ``PipelineMode.SUSTAINED`` is the
     same member as ``PipelineMode.CONTINUOUS``, ``PipelineMode("sustained")``
@@ -280,6 +282,7 @@ class PipelineMode(str, Enum):
     BATCH = "batch"
     CONTINUOUS = "continuous"
     SUSTAINED = "continuous"  # alias of CONTINUOUS, not a separate member
+    LOOP = "loop"
 
     @classmethod
     def _missing_(cls, value: object) -> PipelineMode | None:
@@ -305,20 +308,19 @@ def investigator_sessions_problem(
     (unset, or every condition holds). The one predicate for the load-time
     refusal (``check_mode=False``: workload, TM operations and engine) and
     ``run``'s (``cli._run_args.RUN_RULES``: also the run's resolved mode).
-    *run_mode* is ``batch`` or ``continuous``; None reads the config's
-    pipeline mode. The text names every condition that fails."""
+    *run_mode* is ``batch``, ``continuous`` or ``loop``; None reads the
+    config's pipeline mode. The text names every condition that fails."""
     n = arch.benchmark.investigator_sessions
     if n is None:
         return None
     workload = arch.workload
-    continuous = (
-        run_mode == "continuous" if run_mode is not None else is_continuous_mode(arch.pipeline.mode)
-    )
+    mode = run_mode if run_mode is not None else getattr(arch.pipeline.mode, "value", None)
+    runs_sessions = is_continuous_mode(mode) or mode == PipelineMode.LOOP.value
     missing: list[str] = []
     if workload.schema_type.value != "financial":
         missing.append(f"the workload is {workload.schema_type.value}, not financial")
-    if check_mode and not continuous:
-        missing.append("the run is batch, not continuous")
+    if check_mode and not runs_sessions:
+        missing.append("the run is batch, not continuous or loop")
     if workload.schema_type.value == "financial" and not workload.tm_operations.enabled:
         missing.append("workload.tm_operations.enabled is false")
     engine = arch.query_engine.type.value
@@ -328,7 +330,55 @@ def investigator_sessions_problem(
         return None
     return (
         f"architecture.benchmark.investigator_sessions ({n}) runs only on an AML continuous run "
-        "with TM operations on a trino query engine: " + "; ".join(missing)
+        "with TM operations on a trino query engine, or on an AML loop run with the same: "
+        + "; ".join(missing)
+    )
+
+
+#: The iterations a loop run takes: one per month after the starting history.
+LOOP_MIN_CYCLES = 3
+LOOP_MAX_CYCLES = 45
+
+
+def loops_problem(arch: Any) -> str | None:
+    """Why ``architecture.workload.loop`` or ``pipeline.mode: loop`` cannot
+    load, or None. A loop run needs the AML workload on Spark and Trino over
+    Iceberg and a Hive or Polaris catalog, the simulated TM operations (the
+    loop learns from their dispositions) and the pre-benchmark maintenance
+    (each iteration closes with it). The iteration count is checked by
+    ``ProcessingConfig``."""
+    if arch.pipeline.mode != PipelineMode.LOOP:
+        if arch.workload.loop is None:
+            return None
+        return (
+            "architecture.workload.loop applies only when pipeline.mode is loop "
+            f"(the mode is {arch.pipeline.mode.value})"
+        )
+    workload = arch.workload
+    missing: list[str] = []
+    if workload.schema_type.value != "financial":
+        missing.append(f"the workload is {workload.schema_type.value}, not financial")
+    if arch.pipeline_engine.value != "spark":
+        missing.append(f"the pipeline engine is {arch.pipeline_engine.value}, not spark")
+    engine = arch.query_engine.type.value
+    if engine != "trino":
+        missing.append(f"the query engine is {engine}, not trino")
+    table_format = arch.table_format.type.value
+    if table_format != "iceberg":
+        missing.append(f"the table format is {table_format}, not iceberg")
+    catalog = arch.catalog.type.value
+    if catalog not in ("hive", "polaris"):
+        missing.append(f"the catalog is {catalog}, not hive or polaris")
+    if not workload.tm_operations.enabled:
+        missing.append("workload.tm_operations.enabled is false")
+    if not arch.pipeline.pre_benchmark_maintenance:
+        missing.append("architecture.pipeline.pre_benchmark_maintenance is false")
+    if not missing:
+        return None
+    return (
+        "pipeline.mode loop runs only the AML workload on Spark and Trino over Iceberg with a "
+        "Hive or Polaris catalog, TM operations on and pre-benchmark maintenance on: "
+        + "; ".join(missing)
     )
 
 
@@ -1713,9 +1763,10 @@ class ProcessingConfig(ConfigModel):
     of the CPU budget; any value other than `medallion` prints a warning.
     """
     mode: PipelineMode = PipelineMode.BATCH
-    """Pipeline execution mode: `batch` (sequential medallion jobs) or `continuous` (concurrent
-    jobs over arriving data). `sustained` is accepted as a deprecated alias. The
-    `--continuous` CLI flag overrides this.
+    """Pipeline execution mode: `batch` (sequential medallion jobs), `continuous` (concurrent
+    jobs over arriving data) or `loop` (the AML workload as one batch pipeline pass per month
+    of a growing corpus; `cycles` is the number of months). `sustained` is accepted as a
+    deprecated alias of `continuous`. The `--continuous` CLI flag overrides this.
     """
     # The mode the config file set, when `run --continuous` replaced it on the
     # run's copy (cli/_run.py); the run record names the command line.
@@ -1726,8 +1777,8 @@ class ProcessingConfig(ConfigModel):
         le=50,
         description=(
             "Batch iterations (1--50). Cycle 1 is full overwrite; cycles 2+ are incremental "
-            "append/merge. Simulates multi-day lakehouse behavior. Only valid when `mode: batch`. "
-            "See [Multi-Cycle Batch](#multi-cycle-batch)."
+            "append/merge. Simulates multi-day lakehouse behavior. Only valid when `mode: batch` "
+            "or `mode: loop`; a loop run takes 3 to 45. See [Multi-Cycle Batch](#multi-cycle-batch)."
         ),
     )
     pre_benchmark_maintenance: bool = Field(
@@ -1811,11 +1862,17 @@ class ProcessingConfig(ConfigModel):
 
     @model_validator(mode="after")
     def _validate_cycles(self) -> ProcessingConfig:
-        """Ensure cycles > 1 is only used with batch mode."""
-        if self.cycles > 1 and self.mode != PipelineMode.BATCH:
+        """Ensure cycles > 1 is only used with batch or loop mode, and that a
+        loop run takes 3 to 45 iterations."""
+        if self.cycles > 1 and self.mode not in (PipelineMode.BATCH, PipelineMode.LOOP):
             raise ValueError(
-                "cycles > 1 requires pipeline mode 'batch' (continuous mode has its own "
-                "iteration model)"
+                "cycles > 1 requires pipeline mode 'batch' or 'loop' (continuous mode has its "
+                "own iteration model)"
+            )
+        if self.mode == PipelineMode.LOOP and not LOOP_MIN_CYCLES <= self.cycles <= LOOP_MAX_CYCLES:
+            raise ValueError(
+                f"loop mode runs {LOOP_MIN_CYCLES} to {LOOP_MAX_CYCLES} iterations, "
+                f"cycles is {self.cycles}"
             )
         return self
 
@@ -2132,6 +2189,16 @@ class TmOperationsConfig(ConfigModel):
         }
 
 
+class LoopConfig(ConfigModel):
+    """Loop mode settings, written as `workload.loop` (accepted only when
+    `pipeline.mode` is `loop`).
+
+    A loop run takes every setting from the rest of the config and from
+    constants; the block marks the run as a loop and holds the settings the
+    loop's own stages add.
+    """
+
+
 class WorkloadConfig(ConfigModel):
     """Workload/data generation configuration."""
 
@@ -2188,6 +2255,10 @@ class WorkloadConfig(ConfigModel):
     # Financial transaction-monitoring operations layer.
     tm_operations: TmOperationsConfig = Field(default_factory=TmOperationsConfig)
     """AML: the simulated transaction-monitoring operations on top of the alerts."""
+
+    loop: LoopConfig | None = None
+    """AML loop mode: the loop's settings. Accepted only when `pipeline.mode` is `loop`;
+    left out, a loop run uses every default."""
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -2300,7 +2371,7 @@ WORKLOAD_TABLE_FORMATS: dict[str, tuple[str, ...]] = {
 }
 WORKLOAD_MODES: dict[str, tuple[str, ...]] = {
     "customer360": ("batch", "continuous"),
-    "financial": ("batch", "continuous"),
+    "financial": ("batch", "continuous", "loop"),
 }
 _WORKLOAD_LABELS = {"customer360": "Customer 360", "financial": "financial (AML)"}
 
@@ -2834,6 +2905,15 @@ class ArchitectureConfig(ConfigModel):
         problem = investigator_sessions_problem(self, check_mode=False)
         if problem:
             raise ValueError(problem + ". Delete the key, or fix the config")
+        return self
+
+    @model_validator(mode="after")
+    def validate_loop(self) -> ArchitectureConfig:
+        """Refuse ``workload.loop`` outside loop mode, and loop mode off the
+        AML recipe it runs on."""
+        problem = loops_problem(self)
+        if problem:
+            raise ValueError(problem)
         return self
 
     @model_validator(mode="after")

@@ -551,19 +551,20 @@ cluster call, and exits 2 (usage) naming the first refused one:
 - `--regenerate` with `--local`, or with a continuous run other than `--generate-only`;
 - `--allow-stale-bronze` on a run that does not generate into bronze (only `--generate`, `--generate-only` or a multi-cycle batch run without `--skip-generate` take it; not `--local`, `--deploy-only` or a continuous run other than `--generate-only`);
 - `--skip-generate` with `--generate`;
-- `--generate` on a multi-cycle batch run (`cycles` above 1);
-- `--generate-only` on a multi-cycle batch run (`cycles` above 1);
-- `--skip-generate` on a multi-cycle financial (AML) batch run;
-- `--force-reset` on a batch run;
+- `--generate` on a multi-cycle batch or loop run (`cycles` above 1);
+- `--generate-only` on a multi-cycle batch or loop run (`cycles` above 1);
+- `--skip-generate` on a multi-cycle financial (AML) batch or loop run;
+- `--force-reset` on a batch or loop run;
 - `--force-rebuild` on a continuous run;
 - `--duration` on a batch run;
 - `--duration` below 60;
+- `--stage`, `--duration`, `--continuous`, `--sustained`, `--skip-benchmark`, `--skip-maintenance` or `--deploy-only` with a loop run (flag or config);
 - `--timeout` below 1;
 - `--repeat` below 1 or above 20;
 - `--repeat` with a continuous run;
 - `--repeat` with `cycles` above 1;
 - `--repeat` with `--stage`, `--local`, `--deploy-only` or `--generate-only`;
-- `benchmark.investigator_sessions` outside an AML continuous run with TM operations.
+- `benchmark.investigator_sessions` outside an AML continuous or loop run with TM operations.
 <!-- END GENERATED: cli run -->
 
 - `--timeout`, when omitted, is `max(3600, scale * 120)` seconds per job.

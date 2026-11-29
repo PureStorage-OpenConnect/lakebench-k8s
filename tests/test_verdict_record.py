@@ -175,6 +175,19 @@ def test_w1_vertex_cap_skip_passes() -> None:
     assert V.verdict_from_record(rec).status == "PASSED"
 
 
+@pytest.mark.parametrize(
+    ("skip", "passes"), [("vertex-cap", True), ("giant-component", True), ("timeout", False)]
+)
+def test_a_loop_run_is_judged_on_rule_skips_as_a_batch_run_is(skip, passes) -> None:
+    rec = sr.load_record(AML_BATCH)
+    rec["pipeline_benchmark"]["pipeline_mode"] = "loop"
+    _job(rec, "gold-finalize")["rules_skipped"]["W1_connected_components"] = skip
+    v = V.verdict_from_record(rec)
+    assert (v.gates["aml_rules"] == "PASS") is passes
+    assert v.qualifiers["pipeline_mode"] == "loop"
+    assert V.EXPECTED_SKIPS[("financial", "loop")] == V.EXPECTED_SKIPS[("financial", "batch")]
+
+
 def test_expected_rule_missing_fails() -> None:
     """A rule that neither ran nor was skipped (left out of the job's
     per-rule counts) fails: nothing was silently skipped."""

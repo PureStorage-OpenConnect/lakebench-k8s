@@ -92,9 +92,12 @@ UNITS = frozenset(
 
 BATCH = "batch"
 CONTINUOUS = "sustained"
-_BATCH = frozenset({BATCH})
+#: A loop run is a sequence of batch pipeline passes, so every batch metric
+#: reads the same in it.
+LOOP = "loop"
+_BATCH = frozenset({BATCH, LOOP})
 _CONT = frozenset({CONTINUOUS})
-_BOTH = frozenset({BATCH, CONTINUOUS})
+_BOTH = frozenset({BATCH, CONTINUOUS, LOOP})
 _ALL_WL = frozenset({"customer360", "financial"})
 _AML = frozenset({"financial"})
 
@@ -1057,10 +1060,10 @@ METRICS: dict[str, tuple[MetricMeta, ...]] = dict(_BY_ID)
 
 
 def canonical_mode(mode: str | None) -> str | None:
-    """``batch``, ``sustained`` (also spelled ``continuous``) or None.
-    Raises ValueError on anything else, so a typo cannot pick the batch
+    """``batch``, ``sustained`` (also spelled ``continuous``), ``loop`` or
+    None. Raises ValueError on anything else, so a typo cannot pick the batch
     entry silently."""
-    if mode is None or mode == BATCH:
+    if mode is None or mode in (BATCH, LOOP):
         return mode
     if mode in ("continuous", CONTINUOUS):
         return CONTINUOUS

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import shutil
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 from kubernetes.config import ConfigException
@@ -1150,6 +1150,13 @@ def info_datagen_mode(cfg: LakebenchConfig) -> str:
     return line
 
 
+def pipeline_mode_text(pipeline: Any) -> str:
+    """The pipeline mode as ``info`` shows it; a loop run names its
+    iteration count."""
+    mode = pipeline.mode.value
+    return f"loop ({pipeline.cycles} iterations)" if mode == "loop" else mode
+
+
 def info_date_range(cfg: LakebenchConfig, scale_days: int) -> str:
     """The event date range the generator will write, as ``info`` shows it.
 
@@ -1280,7 +1287,7 @@ def info(
         ("Events/customer", f"~{dims.events_per_customer}"),
         ("Date range", info_date_range(cfg, dims.date_range_days)),
         ("Approx rows", f"{dims.approx_rows:,}"),
-        ("Pipeline mode", f"{arch.pipeline.mode.value}"),
+        ("Pipeline mode", pipeline_mode_text(arch.pipeline)),
         ("Datagen mode", info_datagen_mode(cfg)),
         ("Processing", f"{arch.pipeline.pattern.value} (bronze > silver > gold)"),
         ("Catalog", f"{arch.catalog.type.value}"),

@@ -569,7 +569,7 @@ def _autoscratch_applies(config: LakebenchConfig) -> bool:
     from lakebench.config.schema import PipelineMode
 
     return _scratch_size_set(config) or (
-        config.architecture.pipeline.mode == PipelineMode.BATCH
+        config.architecture.pipeline.mode in (PipelineMode.BATCH, PipelineMode.LOOP)
         and config.architecture.workload.datagen.scale >= _AUTOSCRATCH_MIN_SCALE
     )
 

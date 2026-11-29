@@ -134,7 +134,8 @@ def _mode_entry(metrics: Any) -> dict[str, dict[str, Any]]:
     if getattr(metrics, "streaming", None):
         effective: Any = "continuous"
     elif getattr(metrics, "jobs", None):
-        effective = "batch"
+        pb = getattr(metrics, "pipeline_benchmark", None)
+        effective = "loop" if getattr(pb, "pipeline_mode", None) == "loop" else "batch"
     else:
         effective = NOT_RECORDED
     source = "config" if requested == configured else "command line"

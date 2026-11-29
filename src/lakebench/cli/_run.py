@@ -2305,7 +2305,7 @@ def _run_once(
     run_id = _new_run_id()
     from lakebench.metrics import build_config_snapshot
 
-    config_snapshot = build_config_snapshot(cfg, run_mode="batch", config_path=config_file)
+    config_snapshot = build_config_snapshot(cfg, run_mode=_run_mode, config_path=config_file)
     if series is not None:
         # The bytes the series loaded, not the file as it is now (provenance
         # copies this hash at start_run).

@@ -28,7 +28,7 @@ SUPPORTED = "supported"
 UNVERIFIED = "unverified"
 UNSUPPORTED = "unsupported"
 
-MODES: tuple[str, ...] = ("batch", "continuous")
+MODES: tuple[str, ...] = ("batch", "continuous", "loop")
 
 #: The release validation record. Package data: shipped in the wheel.
 VALIDATION_RECORD = Path(__file__).with_name("validated_combinations.yaml")
@@ -53,6 +53,8 @@ RELEASE_MATRIX_VERSIONS: dict[tuple[str, str, str], tuple[str, str]] = {
     ("financial", "batch", "polaris-iceberg-spark-trino"): (_SPARK41, _ICEBERG),
     ("financial", "continuous", "hive-iceberg-spark-trino"): (_SPARK41, _ICEBERG),
     ("financial", "continuous", "polaris-iceberg-spark-trino"): (_SPARK41, _ICEBERG),
+    ("financial", "loop", "hive-iceberg-spark-trino"): (_SPARK41, _ICEBERG),
+    ("financial", "loop", "polaris-iceberg-spark-trino"): (_SPARK41, _ICEBERG),
 }
 
 _RECORD_NAME = "lakebench/config/validated_combinations.yaml"
@@ -98,6 +100,12 @@ MODE_NOTES: dict[tuple[str, str], str] = {
         "rescreen of earlier payments when a list version is published. Its results "
         "depend on when detection ran relative to arrival, so two continuous runs "
         "cannot show the same results."
+    ),
+    ("financial", "loop"): (
+        "AML loop runs the batch pipeline once per month over a corpus that grows by one "
+        "month each time, so its figures describe the platform as history accumulates. A "
+        "loop run is its own comparison group: it is not comparable with a batch or "
+        "continuous run."
     ),
 }
 
@@ -170,7 +178,8 @@ class Validation:
 
 
 def canonical_mode(mode: object) -> str:
-    """``batch`` or ``continuous``; ``sustained`` is the legacy spelling."""
+    """``batch``, ``continuous`` or ``loop``; ``sustained`` is the legacy
+    spelling of ``continuous``."""
     value = getattr(mode, "value", mode)
     value = str(value) if value is not None else "batch"
     return "continuous" if value in ("continuous", "sustained") else value
@@ -180,6 +189,14 @@ def workloads() -> tuple[str, ...]:
     from lakebench.config.schema import WORKLOAD_TABLE_FORMATS
 
     return tuple(WORKLOAD_TABLE_FORMATS)
+
+
+def matrix_columns() -> list[tuple[str, str]]:
+    """The (workload, mode) pairs the support matrix has a column for: every
+    mode the workload declares."""
+    from lakebench.config.schema import WORKLOAD_MODES
+
+    return [(wl, m) for wl in workloads() for m in MODES if m in WORKLOAD_MODES.get(wl, MODES)]
 
 
 def recipe_names() -> list[str]:
@@ -743,9 +760,8 @@ def support_matrix(
                 rows.append(row)
             return rows
     for recipe in recipe_names():
-        for wl in workloads():
-            for m in MODES:
-                rows.append(_matrix_cell(record, recipe, wl, m))
+        for wl, m in matrix_columns():
+            rows.append(_matrix_cell(record, recipe, wl, m))
     return rows
 
 
@@ -796,7 +812,7 @@ def render_support_table(record: Mapping[ValidationKey, Validation] | None = Non
     the table."""
     rows = support_matrix(record)
     by_cell = {(r["recipe"], r["workload"], r["mode"]): r for r in rows}
-    cols = [(wl, m) for wl in workloads() for m in MODES]
+    cols = matrix_columns()
     head = "| Recipe | " + " | ".join(f"{WORKLOAD_LABELS[wl]} {m}" for wl, m in cols) + " |"
     sep = "|---|" + "---|" * len(cols)
     lines = [head, sep]

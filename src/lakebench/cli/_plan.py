@@ -210,6 +210,7 @@ def plan_one(
         arch.query_engine.type.value,
     )
     support = support_state_for_config(cfg)
+    mode = arch.pipeline.mode.value
     k8s = None
     code = int(ExitCode.OK)
     out: dict[str, Any] = {
@@ -217,7 +218,8 @@ def plan_one(
         "name": cfg.name,
         "namespace": cfg.get_namespace(),
         "workload": arch.workload.schema_type.value,
-        "mode": "continuous" if arch.pipeline.mode.value != "batch" else "batch",
+        "mode": mode if mode in ("batch", "loop") else "continuous",
+        **({"iterations": arch.pipeline.cycles} if mode == "loop" else {}),
         "scale": float(arch.workload.datagen.get_effective_scale()),
         "recipe": recipe_for(*parts) or "-".join(parts),
         "components": dict(
@@ -351,8 +353,9 @@ def _print_plan(p: dict[str, Any]) -> None:
         f"{esc(c['table_format'])}, pipeline {esc(c['pipeline_engine'])}, query "
         f"{esc(c['query_engine'])}"
     )
+    mode = f"loop ({p['iterations']} iterations)" if p["mode"] == "loop" else p["mode"]
     say(
-        f"  workload {esc(p['workload'])}, {esc(p['mode'])}, scale {p['scale']:g}; support "
+        f"  workload {esc(p['workload'])}, {esc(mode)}, scale {p['scale']:g}; support "
         f"{esc(p['support']['state'])} ({esc(p['support']['basis'])})"
     )
     s = p["sizing"]

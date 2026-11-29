@@ -58,6 +58,18 @@ CASES = [
     # Not a flag: a batch AML config that sets benchmark.investigator_sessions
     # (it loads; run refuses it in batch).
     (["--investigators"], "runs only on an AML continuous run with TM operations"),
+    # Not flags: --loop is a config whose pipeline.mode is loop.
+    (["--loop", "--force-reset"], "--force-reset only applies to a continuous run"),
+    (["--loop", "--repeat", "2"], "--repeat does not apply to a multi-cycle run"),
+    (["--loop", "--generate"], "--generate does not apply to a multi-cycle run"),
+    (["--loop", "--generate-only"], "--generate-only does not apply to a multi-cycle run"),
+    (["--loop", "--skip-generate"], "--skip-generate does not apply to a multi-cycle financial"),
+    (["--loop", "--stage", "silver-build"], "--stage does not apply to a loop run"),
+    (["--loop", "--duration", "600"], "--duration does not apply to a loop run"),
+    (["--loop", "--continuous"], "--continuous does not apply to a loop run"),
+    (["--loop", "--skip-benchmark"], "--skip-benchmark does not apply to a loop run"),
+    (["--loop", "--skip-maintenance"], "--skip-maintenance does not apply to a loop run"),
+    (["--loop", "--deploy-only"], "--deploy-only does not apply to a loop run"),
 ]
 
 
@@ -80,6 +92,11 @@ def test_run_validation_zero_cluster_calls(argv, message, tmp_path, monkeypatch,
     if "--financial" in argv:  # not a flag: the config's schema
         argv = [a for a in argv if a != "--financial"]
         text = text.replace("  schema: customer360\n", "  schema: financial\n")
+    if "--loop" in argv:  # not a flag: the config's mode
+        argv = [a for a in argv if a != "--loop"]
+        text = text.replace("    mode: batch\n", "    mode: loop\n    cycles: 3\n").replace(
+            "  schema: customer360\n", "  schema: financial\n  loop: {}\n"
+        )
     if "--investigators" in argv:  # not a flag: the config's sessions key
         argv = [a for a in argv if a != "--investigators"]
         text = text.replace(
@@ -135,3 +152,51 @@ def test_multi_cycle_skip_generate_is_refused_only_for_financial():
     assert run_args_problems(args, _cycles_cfg(3)) == []
     assert run_args_problems(args, _cycles_cfg(1, "financial")) == []
     assert run_args_problems(args, _cycles_cfg(3, "financial"))
+
+
+@pytest.mark.parametrize(
+    ("kw", "refused"),
+    [
+        ({"regenerate": True}, False),
+        ({"allow_stale_bronze": True}, False),
+        ({"skip_deploy": True}, False),
+        ({"skip_infra": True}, False),
+        ({"timeout": 600}, False),
+        ({"yes": True}, False),
+        ({"force_rebuild": True}, False),
+        ({"force_reset": True}, True),
+        ({"repeat": 2}, True),
+        ({"include_datagen": True}, True),
+        ({"generate_only": True}, True),
+        ({"skip_generate": True}, True),
+        ({"stage": "silver-build"}, True),
+        ({"duration": 600}, True),
+        ({"continuous": True}, True),
+        ({"sustained": True}, True),
+        ({"skip_benchmark": True}, True),
+        ({"skip_maintenance": True}, True),
+        ({"deploy_only": True}, True),
+    ],
+    ids=lambda v: next(iter(v)) if isinstance(v, dict) else "",
+)
+def test_loop_run_flag_rows(kw, refused):
+    """A loop run takes the multi-cycle batch flags and refuses the ones that
+    name a single stage, a window, or a step the loop does itself."""
+    from types import SimpleNamespace
+
+    cfg = SimpleNamespace(
+        architecture=SimpleNamespace(
+            pipeline=SimpleNamespace(mode="loop", cycles=12),
+            workload=SimpleNamespace(schema_type=SimpleNamespace(value="financial")),
+        )
+    )
+    assert bool(run_args_problems(RunArgs(**kw), cfg)) is refused
+
+
+def test_a_loop_run_resolves_to_the_loop_mode():
+    from types import SimpleNamespace
+
+    from lakebench.cli._run_args import run_mode
+
+    cfg = SimpleNamespace(architecture=SimpleNamespace(pipeline=SimpleNamespace(mode="loop")))
+    assert run_mode(RunArgs(), cfg) == "loop"

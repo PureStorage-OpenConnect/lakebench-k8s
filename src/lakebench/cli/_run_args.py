@@ -69,19 +69,22 @@ class RunContext:
     """What the rules read besides the options: the resolved mode and the
     config's cycle count."""
 
-    mode: str  # "batch" or "continuous"
+    mode: str  # "batch", "continuous" or "loop"
     cycles: int = 1
     schema: str = "customer360"
     #: Why ``benchmark.investigator_sessions`` cannot run in this mode, or None
     #: (``config.schema.investigator_sessions_problem``, the load check's rule).
     investigators: str | None = None
+    #: The mode the config file sets, which ``--continuous`` replaces in
+    #: ``mode``; empty when the context is built without a config.
+    configured_mode: str = ""
 
 
 @dataclass(frozen=True)
 class RunPlan:
     """What the arguments resolve to: the mode the run uses."""
 
-    mode: str  # "batch" or "continuous"
+    mode: str  # "batch", "continuous" or "loop"
     local: bool
 
 
@@ -100,6 +103,29 @@ class RunRule:
 
     def text(self, args: RunArgs) -> str:
         return self.message(args) if callable(self.message) else self.message
+
+
+def _is_loop(c: RunContext) -> bool:
+    """The run is a loop run, whether or not ``--continuous`` replaced the
+    config's mode."""
+    return (c.configured_mode or c.mode) == "loop"
+
+
+def _loop_refused_flag(a: RunArgs) -> str:
+    """The first argument a loop run refuses and no multi-cycle row already
+    refuses, or ''."""
+    for flag, given in (
+        ("--stage", bool(a.stage)),
+        ("--duration", a.duration is not None),
+        ("--continuous", a.continuous),
+        ("--sustained", a.sustained),
+        ("--skip-benchmark", a.skip_benchmark),
+        ("--skip-maintenance", a.skip_maintenance),
+        ("--deploy-only", a.deploy_only),
+    ):
+        if given:
+            return flag
+    return ""
 
 
 def _bad_stage(a: RunArgs, c: RunContext) -> bool:
@@ -194,7 +220,7 @@ RUN_RULES: tuple[RunRule, ...] = (
     RunRule(
         lambda a, c: (
             a.include_datagen
-            and c.mode == "batch"
+            and c.mode in ("batch", "loop")
             and c.cycles > 1
             and not a.local
             and a.repeat is None  # --repeat's own multi-cycle row names it
@@ -203,20 +229,22 @@ RUN_RULES: tuple[RunRule, ...] = (
         "cycle before its stages",
         "drop --generate (use --regenerate to replace an existing corpus), or set "
         "architecture.pipeline.cycles to 1",
-        "`--generate` on a multi-cycle batch run (`cycles` above 1)",
+        "`--generate` on a multi-cycle batch or loop run (`cycles` above 1)",
     ),
     RunRule(
-        lambda a, c: a.generate_only and c.mode == "batch" and c.cycles > 1 and not a.local,
+        lambda a, c: (
+            a.generate_only and c.mode in ("batch", "loop") and c.cycles > 1 and not a.local
+        ),
         "--generate-only does not apply to a multi-cycle run: multi-cycle runs generate each "
         "cycle before its stages, and a corpus generated in one go would be read as cycle 0",
         "run `lakebench run <config>` (add --regenerate to replace an existing corpus), or "
         "set architecture.pipeline.cycles to 1",
-        "`--generate-only` on a multi-cycle batch run (`cycles` above 1)",
+        "`--generate-only` on a multi-cycle batch or loop run (`cycles` above 1)",
     ),
     RunRule(
         lambda a, c: (
             a.skip_generate
-            and c.mode == "batch"
+            and c.mode in ("batch", "loop")
             and c.cycles > 1
             and c.schema == "financial"
             and not a.local
@@ -226,13 +254,13 @@ RUN_RULES: tuple[RunRule, ...] = (
         "at cycle 0",
         "drop --skip-generate (the run generates each cycle; add --regenerate to replace "
         "the corpus), or set architecture.pipeline.cycles to 1",
-        "`--skip-generate` on a multi-cycle financial (AML) batch run",
+        "`--skip-generate` on a multi-cycle financial (AML) batch or loop run",
     ),
     RunRule(
-        lambda a, c: a.force_reset and c.mode == "batch",
-        "--force-reset only applies to a continuous run",
+        lambda a, c: a.force_reset and c.mode in ("batch", "loop"),
+        "--force-reset only applies to a continuous run, not a batch or loop run",
         "drop --force-reset, or add --continuous",
-        "`--force-reset` on a batch run",
+        "`--force-reset` on a batch or loop run",
     ),
     RunRule(
         lambda a, c: a.force_rebuild and c.mode == "continuous",
@@ -251,6 +279,16 @@ RUN_RULES: tuple[RunRule, ...] = (
         f"--duration is below {MIN_DURATION_S} s",
         f"use --duration {MIN_DURATION_S} or more",
         f"`--duration` below {MIN_DURATION_S}",
+    ),
+    RunRule(
+        lambda a, c: _is_loop(c) and _loop_refused_flag(a) != "",
+        lambda a: (
+            f"{_loop_refused_flag(a)} does not apply to a loop run: every iteration runs "
+            "the whole pipeline and period close, and the run ends with one benchmark"
+        ),
+        "drop it, or run in batch mode",
+        "`--stage`, `--duration`, `--continuous`, `--sustained`, `--skip-benchmark`, "
+        "`--skip-maintenance` or `--deploy-only` with a loop run (flag or config)",
     ),
     RunRule(
         lambda a, c: a.timeout is not None and a.timeout < 1,
@@ -288,9 +326,11 @@ RUN_RULES: tuple[RunRule, ...] = (
     RunRule(
         lambda a, c: c.investigators is not None,
         "architecture.benchmark.investigator_sessions runs only on an AML continuous run with "
-        "TM operations on a trino query engine",
-        "run it continuous on a financial config with tm_operations enabled, or delete the key",
-        "`benchmark.investigator_sessions` outside an AML continuous run with TM operations",
+        "TM operations on a trino query engine, or on an AML loop run with the same",
+        "run it continuous or loop on a financial config with tm_operations enabled, or "
+        "delete the key",
+        "`benchmark.investigator_sessions` outside an AML continuous or loop run with TM "
+        "operations",
     ),
 )
 
@@ -298,11 +338,19 @@ RUN_RULES: tuple[RunRule, ...] = (
 def run_mode(args: RunArgs, cfg: Any) -> str:
     """The mode this run uses: ``--continuous`` (or ``--sustained``) wins
     over the config, which is not written back."""
-    from lakebench.config.schema import is_continuous_mode
-
     if args.continuous or args.sustained:
         return "continuous"
-    return "continuous" if is_continuous_mode(cfg.architecture.pipeline.mode) else "batch"
+    return _configured_mode(cfg)
+
+
+def _configured_mode(cfg: Any) -> str:
+    """The config's pipeline mode as ``batch``, ``continuous`` or ``loop``."""
+    from lakebench.config.schema import PipelineMode, is_continuous_mode
+
+    mode = cfg.architecture.pipeline.mode
+    if is_continuous_mode(mode):
+        return "continuous"
+    return "loop" if getattr(mode, "value", mode) == PipelineMode.LOOP.value else "batch"
 
 
 def _generates_bronze(a: RunArgs, c: RunContext) -> bool:
@@ -316,17 +364,17 @@ def _generates_bronze(a: RunArgs, c: RunContext) -> bool:
         return False
     if a.generate_only:
         return True
-    return c.mode == "batch" and (
+    return c.mode in ("batch", "loop") and (
         (a.include_datagen and not a.skip_generate) or _multi_cycle_generates(a, c)
     )
 
 
 def _multi_cycle_generates(a: RunArgs, c: RunContext) -> bool:
-    """A multi-cycle batch run generates each cycle unless ``--skip-generate``
-    reuses a finished multi-cycle corpus (not ``--local``, not
-    ``--deploy-only``)."""
+    """A multi-cycle batch or loop run generates each cycle unless
+    ``--skip-generate`` reuses a finished multi-cycle corpus (not ``--local``,
+    not ``--deploy-only``)."""
     return (
-        c.mode == "batch"
+        c.mode in ("batch", "loop")
         and c.cycles > 1
         and not (a.skip_generate or a.local or a.deploy_only or a.generate_only)
     )
@@ -342,6 +390,7 @@ def run_args_problems(args: RunArgs, cfg: Any) -> list[RunRule]:
         cycles=run_cycles(cfg),
         schema=_schema(cfg),
         investigators=_investigators(cfg, mode),
+        configured_mode=_configured_mode(cfg),
     )
     return [rule for rule in RUN_RULES if rule.broken(args, ctx)]
 
