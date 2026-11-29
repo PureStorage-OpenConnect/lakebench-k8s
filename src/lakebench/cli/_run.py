@@ -1591,8 +1591,8 @@ def _cycle_series_record(cfg, *, marker: str, reused: bool) -> dict[str, Any]:
     if cfg.architecture.pipeline.mode == "loop":
         # A loop run's corpus is always its sixty slices, whatever its
         # iteration count.
-        from lakebench.cli._loop import LOOP_SLICES
         from lakebench.config.c360_run import cycle_windows
+        from lakebench.metrics.loop_record import LOOP_SLICES
 
         dg = cfg.architecture.workload.datagen
         windows = cycle_windows(LOOP_SLICES, dg.timestamp_start, dg.timestamp_end)

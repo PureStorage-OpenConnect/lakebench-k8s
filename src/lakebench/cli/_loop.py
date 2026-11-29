@@ -56,17 +56,10 @@ from lakebench.exit_codes import ExitCode
 from lakebench.journal import EventType
 from lakebench.metrics import loop_record
 from lakebench.metrics.collector import CycleMetrics, JobMetrics
+from lakebench.metrics.loop_record import HISTORY_SLICES, LOOP_SLICES
 from lakebench.spark.job import JobState, JobType
 
 logger = logging.getLogger(__name__)
-
-#: Every loop run asks datagen for sixty slices, so one slice is about one
-#: month of the corpus's sixty.
-LOOP_SLICES = 60
-
-#: Slices 0 to 15 are the starting history: the fourteen months the features
-#: need before the first scorable month, and one more so that month is whole.
-HISTORY_SLICES = 16
 
 
 def slices_for(k: int) -> list[int]:

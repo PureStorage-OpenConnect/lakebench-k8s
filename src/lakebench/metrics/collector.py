@@ -20,6 +20,7 @@ from lakebench.metrics import provenance as _prov
 from lakebench.metrics.continuous_window import _AGGREGATE, _TRANSFORM, _WRITE, _num
 from lakebench.metrics.experiment import effective_trickle, experiment_inputs
 from lakebench.metrics.io import build_io
+from lakebench.metrics.loop_record import HISTORY_SLICES, LOOP_SLICES
 from lakebench.metrics.maintenance_policy import MAINTENANCE_POLICY_ID
 from lakebench.metrics.metric_registry import descriptions as _registry_descriptions
 from lakebench.metrics.provenance import run_provenance
@@ -1348,6 +1349,12 @@ class PipelineBenchmark:
             bronze_gb = (
                 bronze_stages[-1].input_size_gb if bronze_stages else self.total_data_processed_gb
             )
+            if self.pipeline_mode == "loop":
+                # A loop run's corpus is its sixty slices, but each iteration
+                # loads only the history and one more slice, so the bronze it
+                # read is judged against the slices it had loaded.
+                loaded = HISTORY_SLICES - 1 + len(self.cycles)
+                expected_gb = expected_gb * loaded / LOOP_SLICES
             self.scale_ratio = bronze_gb / expected_gb
 
     def _compute_sustained_scores(self) -> None:

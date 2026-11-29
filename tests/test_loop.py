@@ -10,12 +10,13 @@ import types
 import pytest
 from pydantic import ValidationError
 
+from lakebench._clock import utc_now
 from lakebench.config import schema as cfg_schema
 from lakebench.config.autosizer import is_continuous
 from lakebench.config.schema import LoopConfig, PipelineMode, investigator_sessions_problem
 from lakebench.config.sizing import _mode_of, peak_for_config
 from lakebench.metrics import loop_record as LR
-from lakebench.metrics.collector import CycleMetrics
+from lakebench.metrics.collector import CycleMetrics, PipelineBenchmark, StageMetrics
 from lakebench.metrics.experiment import experiment_inputs
 from lakebench.modules.pipeline_engines.spark.job import stage_key_applies
 from tests.conftest import make_config
@@ -537,3 +538,31 @@ def test_the_batch_apps_do_not_get_the_storage_schemes_without_the_exporter():
     cfg = _loop(observability={"enabled": False})
     spec = SparkJobManager(cfg, _mock_k8s())._build_manifest(JobType.GOLD_FINALIZE)["spec"]
     assert "spark.executor.metrics.fileSystemSchemes" not in spec["sparkConf"]
+
+
+@pytest.mark.parametrize(
+    ("mode", "iterations", "bronze_gb", "expected"),
+    [
+        ("loop", 3, 18.0, 1.0),
+        ("batch", 3, 18.0, 0.3),
+        ("loop", 3, 9.0, 0.5),
+    ],
+)
+def test_scale_ratio_counts_the_slices_a_loop_run_loaded(mode, iterations, bronze_gb, expected):
+    """A loop run loads 15 + N of its 60 slices, so its bronze is judged against
+    that share of the corpus; any other mode against the whole of it."""
+    pb = PipelineBenchmark(
+        run_id="r",
+        deployment_name="d",
+        pipeline_mode=mode,
+        start_time=utc_now(),
+        stages=[
+            StageMetrics(
+                stage_name="bronze", stage_type="batch", engine="spark", input_size_gb=bronze_gb
+            )
+        ],
+        cycles=[CycleMetrics(cycle_index=i) for i in range(1, iterations + 1)],
+        config_snapshot={"approx_bronze_gb": 60.0},
+    )
+    pb.compute_aggregates()
+    assert pb.scale_ratio == pytest.approx(expected)
