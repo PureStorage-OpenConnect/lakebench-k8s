@@ -277,6 +277,7 @@ def _deserialize_cycles(
                 jobs=[_job_from_dict(jd) for jd in c.get("jobs", [])],
                 benchmark=_benchmark_from_dict(bd, recorded_at) if bd else None,
                 table_health=c.get("table_health", {}),
+                loop=c.get("loop") or {},
             )
         )
     return cycles

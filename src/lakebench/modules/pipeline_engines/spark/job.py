@@ -177,6 +177,22 @@ _JOB_PROFILES: dict[str, dict[str, Any]] = {
         "base_partitions": 32,
     },
 }
+# The loop's tag and cleanup apps read table metadata and column statistics
+# and drop refs: a driver and two small executors, whatever the scale.
+_LOOP_APP_PROFILE: dict[str, Any] = {
+    "driver_cores": 2,
+    "driver_memory": "4g",
+    "executor_cores": 2,
+    "executor_memory": "4g",
+    "executor_memory_overhead": "2g",
+    "scratch_size": "20Gi",
+    "base_executors": 2,
+    "executors_per_100_scale": 0,
+    "max_executors": 2,
+    "base_partitions": 8,
+}
+_JOB_PROFILES["loop-tag"] = dict(_LOOP_APP_PROFILE)
+_JOB_PROFILES["loop-cleanup"] = dict(_LOOP_APP_PROFILE)
 # The reference detector runs on silver-build's profile with a fixed
 # scratch size.
 _JOB_PROFILES["score-financial-reference"] = {
@@ -1845,6 +1861,11 @@ class JobType(Enum):
     # W4/W8 precision work) must be validated against before it ships.
     SCORE_FINANCIAL_REFERENCE = "score-financial-reference"
 
+    # Loop mode's own Spark apps: tag the tables of an iteration, and drop
+    # the tags at the run's end.
+    LOOP_TAG = "loop-tag"
+    LOOP_CLEANUP = "loop-cleanup"
+
 
 def _deps_ready_init(cfg: LakebenchConfig, deps: Any) -> dict[str, Any]:
     """A driver init container that waits (up to 2 min) until the
@@ -1883,6 +1904,10 @@ def _deps_ready_init(cfg: LakebenchConfig, deps: Any) -> dict[str, Any]:
 # Jobs whose driver installs the reference wheels (py-reference group) from
 # the deployment's dependency set into REFERENCE_PY_DEPS_DIR.
 REFERENCE_SET_JOB_TYPES: tuple[JobType, ...] = (JobType.SCORE_FINANCIAL_REFERENCE,)
+
+# The loop's own apps; they set the executor storage-byte schemes themselves
+# when the exporter that normally sets them is off.
+LOOP_JOB_TYPES: tuple[JobType, ...] = (JobType.LOOP_TAG, JobType.LOOP_CLEANUP)
 
 
 # The streaming jobs in data-flow order, upstream first (the concurrent
@@ -2451,6 +2476,10 @@ class SparkJobManager:
         # `lakebench financial reference-score` work regardless of the elif
         # branch above.
         script_map.setdefault(JobType.SCORE_FINANCIAL_REFERENCE, "score_financial_reference.py")
+        # The loop's apps are financial-only too, and run on any config the
+        # manifest is built for.
+        script_map.setdefault(JobType.LOOP_TAG, "loop_tag.py")
+        script_map.setdefault(JobType.LOOP_CLEANUP, "loop_cleanup.py")
         # Use local:// to reference scripts already in the container filesystem
         # (projected from the lakebench-scripts-<role> ConfigMaps)
         main_file = f"local:///opt/spark/scripts/{script_map[job_type]}"
@@ -2892,15 +2921,19 @@ class SparkJobManager:
 
         # Storage-byte counters from the executors, scraped by the
         # deployment's Prometheus (appended after the truststore options).
-        if cfg.observability.enabled:
-            from lakebench.modules.pipeline_engines.spark import jmx_exporter
+        from lakebench.modules.pipeline_engines.spark import jmx_exporter
 
+        if cfg.observability.enabled:
             jmx_exporter.wire(
                 spark_conf,
                 executor_pod_template,
                 image=cfg.images.jmx_exporter,
                 pull_policy=cfg.images.pull_policy.value,
             )
+        elif job_type in LOOP_JOB_TYPES:
+            # The loop's apps count storage bytes without the exporter.
+            key = "spark.executor.metrics.fileSystemSchemes"
+            spark_conf[key] = jmx_exporter.SPARK_CONF[key]
 
         # The reference detector trains on the driver only; executors do not
         # need the packages. Driver-side only.

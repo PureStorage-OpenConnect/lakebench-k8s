@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import types
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pytest
@@ -19,11 +19,14 @@ from lakebench.deploy.corpus import SeriesRead, series_problem
 from lakebench.exit_codes import ExitCode
 from lakebench.metrics import verdict as V
 from lakebench.metrics.collector import CycleMetrics, JobMetrics, PipelineMetrics
+from lakebench.modules.pipeline_engines.spark.job import JobState, JobType
 from tests.conftest import make_config
 from tests.fixtures import stored_records as sr
 
 RUN_ID = "run-20261101-000000-abc123"
 T0 = datetime(2026, 11, 1, tzinfo=timezone.utc)
+#: The real submit function: the ``world`` fixture replaces it with a recorder.
+REAL_SUBMIT = _loop.submit_loop_app
 
 
 def _cfg(cycles: int = 3):
@@ -69,6 +72,9 @@ class FakeInterrupt:
     def finished(self, kind, name):
         self.calls.add("finished", kind, name)
 
+    def submitted(self, status):
+        self.calls.add("submitted", status.state)
+
 
 class FakeJournal:
     def __init__(self) -> None:
@@ -93,7 +99,16 @@ def world(monkeypatch):
     changes: ``fail_at`` (a slice whose deploy fails) and ``interrupt_at`` (a
     slice whose deploy raises ``KeyboardInterrupt``)."""
     calls = Calls()
-    state = types.SimpleNamespace(fail_at=None, interrupt_at=None, marks=[], mark="written")
+    state = types.SimpleNamespace(
+        fail_at=None,
+        interrupt_at=None,
+        marks=[],
+        mark="written",
+        # A loop app (by job type value) whose submit fails, or that ends failed.
+        submit_fail=None,
+        app_fail=None,
+        inflight=[],
+    )
 
     class Deployer:
         def __init__(self, engine, allow_stale_bronze=False, stale_record=None):
@@ -178,8 +193,64 @@ def world(monkeypatch):
 
     monkeypatch.setattr(_loop, "_score_financial_via_queries", score)
     monkeypatch.setattr(_loop, "_benchmark_gate_problems", lambda cfg, queries: [])
+
+    def submit(ctx, job_type, env):
+        """A recording stand-in for the real submit: one job record, and for the
+        tag app the events its driver would print."""
+        name = job_type.value
+        calls.add("app", name, env)
+        if state.submit_fail == name:
+            return f"submit failed: {name}"
+        ok = state.app_fail != name
+        job = JobMetrics(
+            job_name=f"lakebench-{name}",
+            job_type=name,
+            start_time=T0,
+            end_time=T0 + timedelta(seconds=5),
+            elapsed_seconds=5.0,
+            success=ok,
+            error_message=None if ok else "driver exited with code 1",
+        )
+        ctx.collector.current_run.jobs.append(job)
+        if name == "loop-tag" and ok:
+            ctx.events.extend(_tag_events(int(env["LB_LOOP_ITERATION"]), ctx.cfg))
+        return job
+
+    monkeypatch.setattr(_loop, "submit_loop_app", submit)
+    monkeypatch.setattr(
+        _loop, "_write_periods", lambda ctx: calls.add("periods", [dict(p) for p in ctx.periods])
+    )
     state.calls = calls
     return state
+
+
+def _tag_events(k: int, cfg) -> list[dict[str, Any]]:
+    """What loop-tag prints at iteration *k*: one slice a month, so the newest
+    transaction is in month 14 + k of the corpus (month 15 at iteration 1)."""
+    month = 14 + k
+    return [
+        {
+            "event": "tag",
+            "stage": "tag",
+            "k": k,
+            "table": table,
+            "snapshot_id": 100 + k,
+            "committed_at": "2026-11-01T00:00:00",
+            "total_records": total,
+        }
+        for table, total in (
+            (cfg.architecture.tables.silver, 1000 * (15 + k)),
+            (cfg.architecture.tables.gold_alerts, 50),
+        )
+    ] + [
+        {
+            "event": "period",
+            "stage": "tag",
+            "k": k,
+            "min_ts": "2021-01-03T00:00:00",
+            "max_ts": f"{2021 + month // 12}-{month % 12 + 1:02d}-09T10:00:00",
+        }
+    ]
 
 
 def _ctx(world, cfg=None, *, n: int = 3) -> _loop.LoopContext:
@@ -187,6 +258,7 @@ def _ctx(world, cfg=None, *, n: int = 3) -> _loop.LoopContext:
     run = PipelineMetrics(run_id=RUN_ID, deployment_name="loop-fixture", start_time=T0)
     collector = types.SimpleNamespace(current_run=run)
     collector.record_benchmark = lambda bench: setattr(run, "benchmark", bench)
+    collector.record_job = run.jobs.append
     return _loop.LoopContext(
         cfg=cfg,
         k8s=None,
@@ -201,7 +273,7 @@ def _ctx(world, cfg=None, *, n: int = 3) -> _loop.LoopContext:
         timeout=900,
         stale_allowed=True,
         stale_record={"objects_before": 4},
-        set_inflight=lambda job_type, state: None,
+        set_inflight=lambda job_type, state: world.inflight.append((job_type, state)),
     )
 
 
@@ -443,7 +515,9 @@ def test_benchmark_and_planted_scoring_run_once_after_the_last_iteration(world):
     assert run.benchmark.qph == 321.5
     assert run.financial_scoring["status"] == "scored"
     assert ctx.benchmark_qph == 321.5
-    assert run.loop == {"status": "pass", "failed_iteration": None}
+    # The cleanup of the run's tags is recorded beside the verdict (below).
+    verdict = {key: v for key, v in run.loop.items() if key != "cleanup"}
+    assert verdict == {"status": "pass", "failed_iteration": None}
 
 
 def test_a_failed_iteration_runs_no_benchmark_and_no_scoring(world):
@@ -815,3 +889,345 @@ def test_the_alert_count_gate_fails_a_real_zero_and_only_warns_when_counts_are_m
     else:
         assert reason is None
     assert any("Could not confirm that detection produced alerts" in w for w in warnings) is warns
+
+
+# ---------------------------------------------------------------------------
+# The tag stage and the loop apps' submit
+# ---------------------------------------------------------------------------
+
+
+def _apps(world, name: str | None = None) -> list[tuple]:
+    apps = world.calls.named("app")
+    return [a for a in apps if name is None or a[1] == name]
+
+
+def test_the_tag_runs_after_the_gates_with_the_loop_env(world):
+    ctx = _ctx(world)
+    ctx.collector.current_run.jobs.append(_gold(1))
+    ctx.collector.current_run.cycles.append(CycleMetrics(cycle_index=0))
+    assert _loop.loop_learning(ctx, 1) is None
+    [(_, name, env)] = _apps(world)
+    assert name == "loop-tag"
+    gold = ctx.cfg.platform.storage.s3.buckets.gold
+    prefix = f"lbl_run_20261101_000000_abc123_{_digest(RUN_ID)}_c"
+    assert env == {
+        "LB_RUN_ID": f"{RUN_ID}-c1",
+        "LB_LOOP_RUN_ID": RUN_ID,
+        "LB_LOOP_ITERATION": "1",
+        "LB_LOOP_CONFIG_JSON": "{}",
+        "LB_LOOP_RUN_DIR": f"s3a://{gold}/_ml_loop/runs/{RUN_ID}/",
+        "LB_LOOP_TAG_PREFIX": prefix,
+        "LB_LOOP_PERIODS_JSON": "[]",
+    }
+    assert ctx.tagged is True
+
+
+def _digest(run: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(run.encode()).hexdigest()[:8]
+
+
+def test_a_failed_gate_runs_no_tag(world):
+    ctx = _ctx(world)
+    ctx.collector.current_run.jobs.append(_gold(1, tm="fail"))
+    reason = _loop.loop_learning(ctx, 1)
+    assert reason is not None and "cases_consistent" in reason
+    assert _apps(world) == []
+    assert ctx.tagged is False
+
+
+def test_tag_events_become_the_iterations_periods_months_and_record(world):
+    ctx = _ctx(world)
+    run = ctx.collector.current_run
+    for k in (1, 2):
+        assert _loop.loop_datagen(ctx, k) is None
+        run.jobs.append(_gold(k))
+        run.cycles.append(
+            CycleMetrics(cycle_index=k - 1, datagen_elapsed_seconds=12.0, jobs=[run.jobs[-1]])
+        )
+        assert _loop.loop_learning(ctx, k) is None
+    # periods.json holds one entry per iteration, written after each tag.
+    assert [p["k"] for p in ctx.periods] == [1, 2]
+    assert [len(w[1]) for w in world.calls.named("periods")] == [1, 2]
+    # Iteration 2's tag sees iteration 1's period only.
+    env2 = _apps(world, "loop-tag")[1][2]
+    assert [p["k"] for p in json.loads(env2["LB_LOOP_PERIODS_JSON"])] == [1]
+    first, second = (c.loop for c in run.cycles)
+    assert first["months"]["complete"][-1] == "2022-03"
+    assert second["months"]["new"] == ["2022-04"]
+    assert (first["history_rows"], second["history_rows"]) == (16_000, 17_000)
+    assert (first["status"], first["reason"]) == ("pass", None)
+    assert list(second["stages"]) == ["datagen", "gold-finalize", "gates", "tag"]
+    assert second["stages"]["tag"]["status"] == "pass"
+    assert second["window"]["start"] == ctx.datagen.datagen_start
+    assert second["window"]["end"]
+    # The record that is saved carries it, under the cycle.
+    assert run.to_dict()["cycles"][1]["loop"] == second
+
+
+@pytest.mark.parametrize(
+    ("setting", "reason"),
+    [
+        pytest.param({"submit_fail": "loop-tag"}, "submit failed: loop-tag", id="submit-fails"),
+        pytest.param(
+            {"app_fail": "loop-tag"},
+            "loop-tag failed: driver exited with code 1",
+            id="app-fails",
+        ),
+    ],
+)
+def test_a_tag_that_fails_fails_the_iteration_with_its_reason(world, setting, reason):
+    for key, value in setting.items():
+        setattr(world, key, value)
+    ctx = _ctx(world)
+    ctx.collector.current_run.jobs.append(_gold(1))
+    ctx.collector.current_run.cycles.append(CycleMetrics(cycle_index=0))
+    assert _loop.loop_learning(ctx, 1) == reason
+
+
+class _Manager:
+    def __init__(self, status) -> None:
+        self.status = status
+        self.submitted: list[tuple] = []
+
+    def submit_job(self, job_type, cycle_env=None):
+        self.submitted.append((job_type, cycle_env))
+        return self.status
+
+
+def test_a_submit_that_fails_fails_the_iteration_with_its_reason_through_the_real_submit(
+    world, monkeypatch
+):
+    monkeypatch.setattr(_loop, "submit_loop_app", REAL_SUBMIT)
+    ctx = _ctx(world)
+    ctx.job_manager = _Manager(
+        types.SimpleNamespace(state=JobState.FAILED, message="quota exceeded", name="x")
+    )
+    run = ctx.collector.current_run
+    run.jobs.append(_gold(1))
+    run.cycles.append(CycleMetrics(cycle_index=0))
+    assert _loop.loop_learning(ctx, 1) == "submit failed: loop-tag"
+    # The attempt is a failed job in the record, with the manager's message.
+    [job] = [j for j in run.jobs if j.job_type == "loop-tag"]
+    assert (job.success, job.timing_source) == (False, "submit_failed")
+    assert job.error_message == "quota exceeded"
+    # The interrupt handler was told about the application and then that it
+    # was never created; the in-flight marker is cleared.
+    assert ("creating", "SparkApplication", "lakebench-loop-tag") in world.calls.events
+    assert ("submitted", JobState.FAILED) in world.calls.events
+    assert world.inflight[0][0] == "loop-tag" and world.inflight[-1] == (None, None)
+    assert ctx.job_manager.submitted == [(JobType.LOOP_TAG, _apps_env(ctx))]
+
+
+def _apps_env(ctx):
+    return _loop.loop_env(ctx, 1)
+
+
+def test_a_loop_app_is_submitted_waited_for_and_recorded_like_a_stage(world, monkeypatch, tmp_path):
+    monkeypatch.setattr(_loop, "submit_loop_app", REAL_SUBMIT)
+    monkeypatch.setattr(_loop, "start_stage_capture", lambda *a, **k: None)
+    events = "\n".join(f"[loop] {json.dumps(e)}" for e in _tag_events(1, _cfg()))
+    seen: dict[str, Any] = {}
+
+    class Monitor:
+        def wait_for_completion(self, app, timeout_seconds, poll_interval, **kw):
+            seen["wait"] = (app, timeout_seconds)
+            kw["progress_callback"](types.SimpleNamespace(state=JobState.RUNNING, executor_count=2))
+            return types.SimpleNamespace(
+                success=True,
+                message="",
+                driver_logs=f"[lb] starting\n{events}\n[lb] done",
+                final_status=None,
+                elapsed_seconds=42.0,
+                submission_failures=[],
+                submission_retry_seconds=0.0,
+                last_running_elapsed=40.0,
+            )
+
+    class Watch:
+        def on_status(self, running, executors):
+            seen["watch"] = (running, executors)
+
+        def finish(self):
+            seen["watch_done"] = True
+
+    ctx = _ctx(world)
+    ctx.job_manager = _Manager(types.SimpleNamespace(state=JobState.RUNNING, message="", name="n"))
+    ctx.monitor = Monitor()
+    ctx.metrics_storage = types.SimpleNamespace(run_dir=lambda run_id: tmp_path)
+    run = ctx.collector.current_run
+    ctx.collector.stage_image_watch = lambda ns, app, at: Watch()
+    ctx.collector.record_scratch = lambda job_type, status: seen.setdefault("scratch", job_type)
+    ctx.collector.parse_driver_logs = lambda logs, name: JobMetrics(
+        job_name=f"lakebench-{name}", job_type=name
+    )
+    job = _loop.submit_loop_app(ctx, JobType.LOOP_TAG, {"LB_LOOP_ITERATION": "1"})
+    assert isinstance(job, JobMetrics)
+    assert seen["wait"] == ("lakebench-loop-tag", ctx.timeout)
+    assert seen["watch"] == (True, 2) and seen["watch_done"] and seen["scratch"] == "loop-tag"
+    assert (job.success, job.job_type, job.executor_count) == (True, "loop-tag", 2)
+    # The profile's resources are filled in as a stage's are.
+    assert job.executor_cores == 2 and job.cpu_seconds_requested > 0
+    assert job.elapsed_seconds > 0 and job.timing_source
+    assert run.jobs == [job]
+    # The [loop] lines of its driver log are kept for the iteration record.
+    assert [e["event"] for e in ctx.events] == ["tag", "tag", "period"]
+    assert ("finished", "SparkApplication", "lakebench-loop-tag") in world.calls.events
+    assert world.inflight[0] == ("loop-tag", None)
+    assert (JobState.RUNNING in [s for _, s in world.inflight]) and world.inflight[-1] == (
+        None,
+        None,
+    )
+
+
+def test_a_loop_app_that_ends_failed_is_a_failed_job_with_the_drivers_reason(
+    world, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(_loop, "submit_loop_app", REAL_SUBMIT)
+    monkeypatch.setattr(_loop, "start_stage_capture", lambda *a, **k: None)
+    log = "[lb] x\nLoopContractError: lakehouse.silver.transactions has no rows to tag\n"
+
+    class Monitor:
+        def wait_for_completion(self, app, timeout_seconds, poll_interval, **kw):
+            return types.SimpleNamespace(
+                success=False,
+                message="application failed",
+                driver_logs=log,
+                final_status=None,
+                elapsed_seconds=9.0,
+                submission_failures=[],
+                submission_retry_seconds=0.0,
+                last_running_elapsed=None,
+            )
+
+    ctx = _ctx(world)
+    ctx.job_manager = _Manager(types.SimpleNamespace(state=JobState.RUNNING, message="", name="n"))
+    ctx.monitor = Monitor()
+    ctx.metrics_storage = types.SimpleNamespace(run_dir=lambda run_id: tmp_path)
+    ctx.collector.stage_image_watch = lambda ns, app, at: types.SimpleNamespace(
+        on_status=lambda *a: None, finish=lambda: None
+    )
+    ctx.collector.record_scratch = lambda *a: None
+    ctx.collector.parse_driver_logs = lambda logs, name: JobMetrics(
+        job_name=f"lakebench-{name}", job_type=name
+    )
+    run = ctx.collector.current_run
+    run.jobs.append(_gold(1))
+    run.cycles.append(CycleMetrics(cycle_index=0))
+    reason = _loop.loop_learning(ctx, 1)
+    assert reason == (
+        "loop-tag failed: LoopContractError: lakehouse.silver.transactions has no rows to tag"
+    )
+    assert ("finished", "SparkApplication", "lakebench-loop-tag") not in world.calls.events
+    assert world.inflight[-1] == (None, None)
+
+
+# ---------------------------------------------------------------------------
+# Cleanup
+# ---------------------------------------------------------------------------
+
+
+def test_cleanup_runs_after_the_finish_hook_on_a_normal_end(world):
+    ctx = _ctx(world, n=3)
+    out = run_loop(ctx, 3)
+    assert out["stopped_at"] is None
+    names = [(e[0], e[1] if e[0] == "app" else None) for e in world.calls.events]
+    assert [n for n in names if n[0] == "app"] == [
+        ("app", "loop-tag"),
+        ("app", "loop-tag"),
+        ("app", "loop-tag"),
+        ("app", "loop-cleanup"),
+    ]
+    flat = [e[0] if e[0] != "app" else e[1] for e in world.calls.events]
+    assert flat.index("loop-cleanup") > flat.index("scoring") > flat.index("benchmark")
+    run = ctx.collector.current_run
+    assert run.loop["status"] == "pass"
+    cleanup = run.loop["cleanup"]
+    assert cleanup["status"] == "pass"
+    assert cleanup["tag_prefix"] == f"lbl_run_20261101_000000_abc123_{_digest(RUN_ID)}_c"
+    env = _apps(world, "loop-cleanup")[0][2]
+    assert (env["LB_LOOP_RUN_ID"], env["LB_LOOP_ITERATION"]) == (RUN_ID, "3")
+    assert run.failure_reasons == []
+
+
+def test_cleanup_runs_after_a_failed_iteration_and_keeps_its_reason(world):
+    ctx = _ctx(world, n=3)
+    out = run_loop(
+        ctx, 3, gold=lambda k: _gold(k, errors={"W3_layering": "boom"}) if k == 2 else _gold(k)
+    )
+    assert out["stopped_at"] == 2
+    # Iteration 1 tagged; iteration 2 failed its gates, so it did not.
+    assert [a[1] for a in _apps(world)] == ["loop-tag", "loop-cleanup"]
+    run = ctx.collector.current_run
+    assert run.loop["status"] == "fail"
+    assert run.loop["failed_iteration"]["iteration"] == 2
+    assert run.loop["cleanup"]["status"] == "pass"
+
+
+def test_a_failure_before_any_tag_leaves_nothing_to_clean(world):
+    ctx = _ctx(world, n=3)
+    out = run_loop(ctx, 3, gold=lambda k: _gold(k, errors={"W3_layering": "boom"}))
+    assert out["stopped_at"] == 1
+    assert _apps(world) == []
+    assert ctx.collector.current_run.loop["status"] == "fail"
+    assert "cleanup" not in ctx.collector.current_run.loop
+
+
+@pytest.mark.parametrize(
+    "interrupted",
+    [
+        pytest.param({"signal": "SIGINT", "at_stage": "silver-build"}, id="interrupted"),
+        pytest.param(None, id="ended-unknown"),
+    ],
+)
+def test_an_end_that_cannot_clean_up_submits_nothing_and_names_the_tag_prefix(
+    world, monkeypatch, interrupted
+):
+    printed: list[str] = []
+    monkeypatch.setattr(_loop, "print_warning", printed.append)
+    ctx = _ctx(world, n=3)
+    run = ctx.collector.current_run
+    assert _loop.loop_datagen(ctx, 1) is None
+    run.jobs.append(_gold(1))
+    run.cycles.append(CycleMetrics(cycle_index=0))
+    assert _loop.loop_learning(ctx, 1) is None
+    assert _loop.loop_datagen(ctx, 2) is None  # then the run stops, mid-iteration 2
+    apps_before = len(_apps(world))
+    _loop.loop_end(ctx, interrupted=interrupted)
+    assert len(_apps(world)) == apps_before
+    assert "loop-cleanup" not in [a[1] for a in _apps(world)]
+    text = "\n".join(printed)
+    assert f"lbl_run_20261101_000000_abc123_{_digest(RUN_ID)}_c" in text
+    assert "next loop run" in text and "drops" in text
+    assert run.loop["status"] == "unknown" and "cleanup" not in run.loop
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [
+        pytest.param({"app_fail": "loop-cleanup"}, id="app-fails"),
+        pytest.param({"submit_fail": "loop-cleanup"}, id="submit-fails"),
+    ],
+)
+def test_a_cleanup_that_fails_fails_the_run_and_names_the_tag_prefix(world, monkeypatch, setting):
+    errors: list[str] = []
+    monkeypatch.setattr(_loop, "print_error", errors.append)
+    for key, value in setting.items():
+        setattr(world, key, value)
+    ctx = _ctx(world, n=3)
+    out = run_loop(ctx, 3)
+    # Every iteration passed; the run still fails, with the cleanup's reason.
+    assert out["stopped_at"] is None
+    run = ctx.collector.current_run
+    assert run.loop["cleanup"]["status"] == "fail"
+    assert run.loop["status"] == "pass"
+    assert "loop cleanup failed: tags may remain" in run.failure_reasons
+    prefix = f"lbl_run_20261101_000000_abc123_{_digest(RUN_ID)}_c"
+    assert any("loop cleanup failed: tags may remain" in e and prefix in e for e in errors)
+    # The verdict reads the run's recorded reasons.
+    rec = sr.load_record("1320bd")
+    rec["pipeline_benchmark"]["pipeline_mode"] = "loop"
+    rec["success"] = False
+    rec["failure_reasons"] = list(run.failure_reasons)
+    assert V.verdict_from_record(rec).status == "FAILED"

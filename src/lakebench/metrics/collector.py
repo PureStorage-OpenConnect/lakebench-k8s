@@ -305,10 +305,13 @@ class CycleMetrics:
     # interval out (``PipelineBenchmark._compute_batch_scores``).
     datagen_start: str = ""
     datagen_end: str = ""
+    # A loop iteration's own record (``metrics/loop_record.build_iteration``);
+    # empty for every other mode, and then left out of the record.
+    loop: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
-        return {
+        out: dict[str, Any] = {
             "cycle_index": self.cycle_index,
             "timestamp_start": self.timestamp_start,
             "timestamp_end": self.timestamp_end,
@@ -321,6 +324,9 @@ class CycleMetrics:
             "benchmark": self.benchmark.to_dict() if self.benchmark else None,
             "table_health": self.table_health,
         }
+        if self.loop:
+            out["loop"] = self.loop
+        return out
 
 
 @dataclass

@@ -14,15 +14,19 @@ run for a loop.
 
 from __future__ import annotations
 
+import json
+import logging
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any
 
 from lakebench._clock import utc_now
 from lakebench.cli._aml_post import _not_scored_record
 from lakebench.cli._aml_post import score_financial_via_queries as _score_financial_via_queries
 from lakebench.cli._cluster_ops import DATAGEN_JOB
+from lakebench.cli._driver_log_capture import finish_stage_capture, start_stage_capture
 from lakebench.cli._helpers import (
     _journal_safe,
     print_error,
@@ -32,18 +36,29 @@ from lakebench.cli._helpers import (
 )
 from lakebench.cli._run import (
     _SCORING_INCOMPLETE,
+    _STAGE_POLL_S,
     _aml_batch_gate_problems,
     _aml_tm_verdict,
+    _apply_parsed_job_metrics,
     _bench_progress,
     _benchmark_gate_problems,
     _cycle_series_after,
+    _print_driver_tail,
     _record_series_cycle,
     _report_tm_verdict,
+    _retry_note,
+    _stage_timing,
+    _submission_failure_reporter,
     bench_query_timeout,
+    driver_error_line,
 )
 from lakebench.exit_codes import ExitCode
 from lakebench.journal import EventType
-from lakebench.metrics.collector import CycleMetrics
+from lakebench.metrics import loop_record
+from lakebench.metrics.collector import CycleMetrics, JobMetrics
+from lakebench.spark.job import JobState, JobType
+
+logger = logging.getLogger(__name__)
 
 #: Every loop run asks datagen for sixty slices, so one slice is about one
 #: month of the corpus's sixty.
@@ -96,6 +111,14 @@ class LoopContext:
     benchmark_qph: float | None = None
     #: The iteration whose datagen began last: the one a failed stage belongs to.
     iteration: int = 0
+    #: ``{k, min_ts, max_ts}`` per iteration whose tag stage ran, from the tag
+    #: app's ``period`` events; the content of the run's ``periods.json``.
+    periods: list[dict[str, Any]] = field(default_factory=list)
+    #: Every ``[loop]`` event the loop apps printed, in order.
+    events: list[dict[str, Any]] = field(default_factory=list)
+    #: Set when the tag stage is reached: from then on the tables may carry
+    #: this run's tags, so the run's end has tags to drop.
+    tagged: bool = False
 
 
 def loop_datagen(ctx: LoopContext, k: int) -> str | None:
@@ -170,6 +193,182 @@ def loop_datagen(ctx: LoopContext, k: int) -> str | None:
     return None
 
 
+def loop_env(ctx: LoopContext, k: int) -> dict[str, str]:
+    """The environment every loop app of iteration *k* gets: where it is in the
+    run, the loop settings, the run directory under the gold bucket's
+    ``_ml_loop/`` prefix, the tag prefix and the periods measured so far."""
+    from lakebench.config.schema import LoopConfig
+    from lakebench.spark.scripts.loop_common import tag_prefix
+
+    loop = ctx.cfg.architecture.workload.loop or LoopConfig()
+    gold = ctx.cfg.platform.storage.s3.buckets.gold
+    return {
+        "LB_RUN_ID": f"{ctx.run_id}-c{k}",
+        "LB_LOOP_RUN_ID": ctx.run_id,
+        "LB_LOOP_ITERATION": str(k),
+        "LB_LOOP_CONFIG_JSON": json.dumps(
+            loop.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
+        ),
+        "LB_LOOP_RUN_DIR": f"s3a://{gold}/_ml_loop/runs/{ctx.run_id}/",
+        "LB_LOOP_TAG_PREFIX": tag_prefix(ctx.run_id),
+        "LB_LOOP_PERIODS_JSON": json.dumps(ctx.periods, separators=(",", ":")),
+    }
+
+
+def submit_loop_app(ctx: LoopContext, job_type: JobType, env: dict[str, str]) -> JobMetrics | str:
+    """Run one of the loop's own Spark apps as the stage loop runs a stage:
+    submit it, follow its driver log, wait for it, time it from the cluster
+    and record it as a job. Returns its :class:`JobMetrics` (``success`` says
+    how it ended), or ``"submit failed: <job type>"`` when it was never created.
+
+    The steps are those of the stage loop in ``cli/_run.py``, copied so the
+    batch path stays as it is. ``ctx.set_inflight`` tells the run's interrupt
+    handler which application is running, from before the submit until the app
+    ends. The ``[loop]`` lines of its driver log go to ``ctx.events``."""
+    from lakebench.config import parse_spark_memory
+    from lakebench.modules.pipeline_engines.spark.job import executor_override, stage_profile
+    from lakebench.spark.job import get_executor_count, get_job_profile
+
+    cfg = ctx.cfg
+    stage_name = job_type.value
+    app = f"lakebench-{stage_name}"
+    job_start = utc_now()
+
+    ctx.set_inflight(stage_name, None)
+    ctx.interrupt.creating("SparkApplication", app)
+    job_status = ctx.job_manager.submit_job(job_type, cycle_env=env)
+    ctx.interrupt.submitted(job_status)
+    if job_status.state == JobState.FAILED:
+        print_error(f"Failed to submit job: {job_status.message}")
+        end = utc_now()
+        ctx.collector.record_job(
+            JobMetrics(
+                job_name=app,
+                job_type=stage_name,
+                start_time=job_start,
+                end_time=end,
+                elapsed_seconds=(end - job_start).total_seconds(),
+                timing_source="submit_failed",
+                success=False,
+                error_message=job_status.message,
+            )
+        )
+        ctx.set_inflight(None, None)
+        return f"submit failed: {stage_name}"
+    print_success(f"Job submitted: {app}")
+    job_submitted = utc_now()
+
+    max_executors = 0
+    last_reported = -1
+    images = ctx.collector.stage_image_watch(cfg.get_namespace(), app, at=stage_name)
+
+    def on_progress(status: Any) -> None:
+        nonlocal max_executors, last_reported
+        ctx.set_inflight(stage_name, status.state)
+        if status.state == JobState.RUNNING:
+            images.on_status(True, status.executor_count)
+            max_executors = max(max_executors, status.executor_count)
+            if status.executor_count != last_reported:
+                ctx.console.print(f"  Running... (executors: {status.executor_count})")
+                last_reported = status.executor_count
+
+    capture = start_stage_capture(
+        cfg.get_namespace(),
+        ctx.metrics_storage.run_dir(ctx.run_id),
+        app,
+        context=cfg.platform.kubernetes.context or None,
+    )
+    try:
+        result = ctx.monitor.wait_for_completion(
+            app,
+            timeout_seconds=ctx.timeout,
+            poll_interval=_STAGE_POLL_S,
+            progress_callback=on_progress,
+            on_submission_failure=_submission_failure_reporter(stage_name, ctx.journal),
+        )
+    except BaseException:
+        if capture is not None:
+            capture.close()
+        raise
+    result.driver_logs = finish_stage_capture(capture, app, result.driver_logs)
+    # The application ended: an interrupt from here on is not inside it.
+    ctx.set_inflight(None, None)
+    if result.success:
+        ctx.interrupt.finished("SparkApplication", app)
+    images.finish()
+    ctx.collector.record_scratch(stage_name, result.final_status)
+    observed_end = job_submitted + timedelta(seconds=result.elapsed_seconds)
+    timing = _stage_timing(ctx.monitor, app, result, job_submitted, observed_end)
+
+    cause = None if result.success else driver_error_line(result.driver_logs)
+    job = JobMetrics(
+        job_name=app,
+        job_type=stage_name,
+        start_time=job_start,
+        end_time=timing.end,
+        elapsed_seconds=timing.elapsed_seconds,
+        timing_source=timing.source,
+        timing_resolution_seconds=timing.resolution_seconds,
+        success=result.success,
+        error_message=None if result.success else (cause or result.message),
+        executor_count=max_executors,
+        submission_failures=list(result.submission_failures),
+        submission_retry_seconds=result.submission_retry_seconds,
+    )
+    if timing.note:
+        logger.warning("%s timed by poll: %s", stage_name, timing.note)
+    if result.driver_logs:
+        _apply_parsed_job_metrics(
+            job, ctx.collector.parse_driver_logs(result.driver_logs, stage_name)
+        )
+        ctx.events.extend(loop_record.parse_loop_lines(result.driver_logs))
+
+    # The resources the job profile asked for, as the stage loop fills them.
+    schema = cfg.architecture.workload.schema_type.value
+    profile = stage_profile(stage_name, cfg) or get_job_profile(stage_name, schema)
+    if profile:
+        scale = cfg.architecture.workload.datagen.get_effective_scale()
+        expected = get_executor_count(stage_name, scale, schema)
+        override = executor_override(stage_name, cfg)
+        if override is not None:
+            expected = override
+        if job.executor_count == 0:
+            job.executor_count = expected
+        job.executor_cores = profile["executor_cores"]
+        mem_gb = parse_spark_memory(profile["executor_memory"]) / (1024**3)
+        overhead_gb = parse_spark_memory(profile["executor_memory_overhead"]) / (1024**3)
+        job.executor_memory_gb = mem_gb
+        job.cpu_seconds_requested = job.executor_count * job.executor_cores * job.elapsed_seconds
+        job.memory_gb_requested = job.executor_count * (mem_gb + overhead_gb)
+
+    ctx.collector.record_job(job)
+    if result.success:
+        print_success(f"{stage_name} completed in {job.elapsed_seconds:.1f}s{_retry_note(job)}")
+    else:
+        print_error(f"{stage_name} failed: {job.error_message}{_retry_note(job)}")
+        if result.driver_logs:
+            _print_driver_tail(result.driver_logs)
+    return job
+
+
+def _write_periods(ctx: LoopContext) -> None:
+    """Keep ``periods.json`` under the run's directory in the gold bucket. The
+    apps read the periods from their environment, so a write that fails costs
+    only the copy."""
+    try:
+        from lakebench.s3 import s3_client_from_config
+
+        s3 = ctx.cfg.platform.storage.s3
+        s3_client_from_config(s3).raw_client.put_object(
+            Bucket=s3.buckets.gold,
+            Key=f"_ml_loop/runs/{ctx.run_id}/periods.json",
+            Body=json.dumps(ctx.periods, indent=2).encode("utf-8"),
+            ContentType="application/json",
+        )
+    except Exception as e:  # noqa: BLE001 -- the copy is not a measurement
+        print_warning(f"periods.json was not written ({type(e).__name__}: {e})")
+
+
 def _gold_jobs(ctx: LoopContext) -> list[Any]:
     run = ctx.collector.current_run
     jobs = run.jobs if run is not None else []
@@ -177,15 +376,20 @@ def _gold_jobs(ctx: LoopContext) -> list[Any]:
 
 
 def loop_learning(ctx: LoopContext, k: int) -> str | None:
-    """The gates of iteration *k*, after its stages: the AML batch gate over
-    its own gold-finalize job (crashed rules, zero alerts) and the TM verdict
-    over every gold-finalize job so far. The scoring is a stand-in carrying the
-    job's own alert count, because planted scoring runs once at the end. A job
-    with per-rule counts that sum to zero fails; a job whose log gave no counts
-    only warns that detection could not be confirmed, as a batch run does."""
+    """The learning half of iteration *k*, after its stages: the gates, then
+    the tag stage. The gates are the AML batch gate over the iteration's own
+    gold-finalize job (crashed rules, zero alerts) and the TM verdict over every
+    gold-finalize job so far. The scoring is a stand-in carrying the job's own
+    alert count, because planted scoring runs once at the end. A job with
+    per-rule counts that sum to zero fails; a job whose log gave no counts only
+    warns that detection could not be confirmed, as a batch run does.
+
+    The tag stage runs only when the gates pass. The iteration's record
+    (``cycles[k].loop``) is written whichever way it ends."""
     gold_jobs = _gold_jobs(ctx)
     if len(gold_jobs) < k:
         return f"gold-finalize left no job record for iteration {k}"
+    gates_start = time.time()
     this = gold_jobs[k - 1]
     by_rule = getattr(this, "alerts_by_rule", None) or {}
     alerts = sum(by_rule.values()) if by_rule else None
@@ -202,7 +406,64 @@ def loop_learning(ctx: LoopContext, k: int) -> str | None:
         ctx.tm_ran = True
     if _report_tm_verdict(tm, "AML gate"):
         problems.extend(tm.get("problems") or [str(tm.get("reason"))])
-    return "; ".join(problems) or None
+    reason = "; ".join(problems) or None
+    gates = {
+        "status": "fail" if reason else "pass",
+        "seconds": time.time() - gates_start,
+        "reason": reason,
+    }
+    tag_job: JobMetrics | None = None
+    if reason is None:
+        tag_job, reason = _tag(ctx, k)
+    _record_iteration(ctx, k, gates, tag_job)
+    return reason
+
+
+def _tag(ctx: LoopContext, k: int) -> tuple[JobMetrics | None, str | None]:
+    """The tag stage of iteration *k*: the tag app pins silver and gold at the
+    iteration's end and reports the period the silver history spans. Returns the
+    app's job record (None when it was never created) and the reason the
+    iteration fails, else None."""
+    ctx.tagged = True
+    job = submit_loop_app(ctx, JobType.LOOP_TAG, loop_env(ctx, k))
+    if isinstance(job, str):
+        return None, job
+    run = ctx.collector.current_run
+    if len(run.cycles) >= k:
+        run.cycles[k - 1].jobs.append(job)
+    if not job.success:
+        return job, f"{job.job_type} failed: {job.error_message}"
+    period = [e for e in ctx.events if e.get("k") == k and e.get("event") == "period"]
+    if not period:
+        return job, f"loop-tag printed no period for iteration {k}"
+    ctx.periods = [p for p in ctx.periods if p["k"] != k]
+    ctx.periods.append({"k": k, "min_ts": period[-1]["min_ts"], "max_ts": period[-1]["max_ts"]})
+    _write_periods(ctx)
+    return job, None
+
+
+def _record_iteration(
+    ctx: LoopContext, k: int, gates: dict[str, Any], tag_job: JobMetrics | None
+) -> None:
+    """Write iteration *k*'s record on its cycle, when it has one."""
+    run = ctx.collector.current_run
+    if len(run.cycles) < k:
+        return
+    cycle = run.cycles[k - 1]
+    start = cycle.datagen_start or (ctx.datagen.datagen_start if ctx.datagen else "")
+    end = tag_job.end_time.isoformat() if tag_job is not None and tag_job.end_time else None
+    cycle.loop = loop_record.build_iteration(
+        k,
+        cycle.jobs,
+        [e for e in ctx.events if e.get("k") == k],
+        {
+            "datagen_seconds": cycle.datagen_elapsed_seconds,
+            "gates": gates,
+            "periods": ctx.periods,
+            "window": {"start": start or None, "end": end},
+            "history_table": ctx.cfg.architecture.tables.silver,
+        },
+    )
 
 
 def loop_finish(ctx: LoopContext) -> str | None:
@@ -320,10 +581,10 @@ def loop_failed(ctx: LoopContext, k: int, reason: str) -> int:
 
 
 def loop_end(ctx: LoopContext, *, interrupted: Any = None) -> None:
-    """From the run's finally: write the record's ``loop`` block. ``pass``
-    when every iteration, the benchmark and the scoring passed, ``fail`` when an
-    iteration failed, and ``unknown`` when the run ended before either (an
-    interrupt, a crash)."""
+    """From the run's finally, before anything measures the run's storage: write
+    the record's ``loop`` block, then clean up. ``pass`` when every iteration,
+    the benchmark and the scoring passed, ``fail`` when an iteration failed, and
+    ``unknown`` when the run ended before either (an interrupt, a crash)."""
     run = ctx.collector.current_run
     if run is None:
         return
@@ -345,3 +606,56 @@ def loop_end(ctx: LoopContext, *, interrupted: Any = None) -> None:
     else:
         status = "unknown"
     run.loop = {"status": status, "failed_iteration": ctx.failed_iteration}
+    loop_cleanup(ctx, interrupted)
+
+
+def loop_cleanup(ctx: LoopContext, interrupted: Any = None) -> None:
+    """Drop the run's tags once the run is over: a normal end after the last
+    measurement, or after a failed iteration. Does nothing when the tag stage
+    was never reached.
+
+    An interrupt submits nothing: the handler has stopped the run's objects and
+    a new application would outlive it. A run that ended with no verdict (a
+    crash) submits nothing either, because the cluster may be what failed. Both
+    print the tag prefix and that the next loop run of this configuration drops
+    leftover tags on its first iteration.
+
+    The outcome is recorded under ``loop.cleanup``. A cleanup that fails fails
+    the run, with the prefix printed."""
+    from lakebench.spark.scripts.loop_common import tag_prefix
+
+    run = ctx.collector.current_run
+    if run is None or not ctx.tagged:
+        return
+    prefix = tag_prefix(ctx.run_id)
+    concluded = ctx.finished or ctx.failed_iteration is not None
+    if interrupted is not None or not concluded:
+        print_warning(
+            f"Loop tags may remain on the silver and gold tables (prefix {prefix}). "
+            "The next loop run of this configuration drops leftover lbl_ tags on its "
+            "first iteration; lakebench destroy removes the buckets."
+        )
+        return
+    reason = None
+    seconds = None
+    try:
+        job = submit_loop_app(ctx, JobType.LOOP_CLEANUP, loop_env(ctx, max(ctx.iteration, 1)))
+        if isinstance(job, str):
+            reason = job
+        else:
+            seconds = round(job.elapsed_seconds, 2)
+            if not job.success:
+                reason = job.error_message or "the job failed"
+    except Exception as e:  # noqa: BLE001 -- recorded: a cleanup never hides the record
+        reason = f"{type(e).__name__}: {e}"
+    run.loop["cleanup"] = {
+        "status": "fail" if reason else "pass",
+        "tag_prefix": prefix,
+        "seconds": seconds,
+        "reason": reason,
+    }
+    if reason:
+        message = "loop cleanup failed: tags may remain"
+        print_error(f"{message} ({reason}); prefix {prefix}")
+        if message not in run.failure_reasons:
+            run.failure_reasons.append(message)
