@@ -79,6 +79,20 @@ def test_funnel_names_a_difference_it_cannot_explain():
     assert "scoring rule alerts differ from TM's by +10; the record does not say why" in text
 
 
+def test_off_target_shows_the_alerts_behind_the_percentage():
+    record = load_record("1320bd")
+    fs = record["financial_scoring"]
+    fs["nonplanted_alerts_by_rule"] = {"W5_sanctions_match": 123}
+    html = _render_dict(record)
+    text = _plain(html)
+    assert f"{fs['fp_rate_by_rule']['W5_sanctions_match'] * 100:.1f}% (123)" in text
+    assert f"Off-target alerts: {fs['fp_alerts']:,} | Overall off-target rate" in text
+    assert mismatches(record, html) == []
+    # A record from before the per-rule count was stored shows the percentage alone.
+    del fs["nonplanted_alerts_by_rule"]
+    assert "% (123)" not in _plain(_render_dict(record))
+
+
 def test_reason_code_table():
     record = load_record("1320bd")
     record["financial_scoring"]["recall_by_code"] = {

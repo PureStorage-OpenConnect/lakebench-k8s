@@ -307,6 +307,8 @@ class FinancialScorecardBlock:
         fp_by_rule: dict = {}
         chance_by_rule: dict = {}
         txn_prec_by_rule: dict = {}
+        offtarget_by_rule: dict = {}
+        offtarget_alerts = None
         # Typology -> its designated rules with an alert cut by the evidence
         # cap (max_txns_per_alert): that typology's recall is bounded by a
         # Lakebench cap, never the detector's own.
@@ -334,6 +336,8 @@ class FinancialScorecardBlock:
             fp_by_rule = dict(scoring.get("fp_rate_by_rule") or {})
             chance_by_rule = dict(scoring.get("chance_by_rule") or {})
             txn_prec_by_rule = dict(scoring.get("txn_precision_by_rule") or {})
+            offtarget_by_rule = dict(scoring.get("nonplanted_alerts_by_rule") or {})
+            offtarget_alerts = scoring.get("fp_alerts")
 
         # Known rules first (in RULE_TARGETS order), then any rule that
         # emitted alerts or skipped but is not yet in RULE_TARGETS -- so a
@@ -379,6 +383,14 @@ class FinancialScorecardBlock:
             alerts = alerts_by_rule.get(rule)
             incidental_cell = "-"
             fp_cell = _rule_pct(fp_by_rule, "fp_rate_by_rule", rule)
+            if fp_cell != "-" and offtarget_by_rule.get(rule) is not None:
+                # The alerts behind the percentage.
+                n_off = dv.total(
+                    int(offtarget_by_rule[rule]),
+                    paths=dv.path("financial_scoring", "nonplanted_alerts_by_rule", rule),
+                    fmt=",d",
+                )
+                fp_cell += f' <span style="color: var(--text-muted);">({n_off})</span>'
             chance_cell = _rule_pct(chance_by_rule, "chance_by_rule", rule)
             txn_cell = _rule_pct(txn_prec_by_rule, "txn_precision_by_rule", rule, digits=2)
             if continuous_run and rule in continuous_excluded and alerts is None:
@@ -520,10 +532,18 @@ class FinancialScorecardBlock:
                 if cap_lines and fp_rate is not None
                 else fp_str
             )
+            off_html = (
+                "Off-target alerts: <strong>"
+                + dv.total(int(offtarget_alerts), paths="financial_scoring.fp_alerts", fmt=",d")
+                + "</strong> | "
+                if offtarget_alerts is not None
+                else ""
+            )
             footer += (
                 '<div style="margin-top: 0.5rem; color: var(--text-muted); '
                 'font-size: 0.8125rem;">'
                 f"Total alerts{escape(scope)}: <strong>{total_html}</strong> | "
+                f"{off_html}"
                 f"Overall off-target rate{' (covered)' if (scoring or {}).get('mode') == 'covered' else ''} "
                 f"(alerts touching no planted txn): <strong>{fp_html}</strong>" + "</div>"
             )
@@ -588,7 +608,7 @@ class FinancialScorecardBlock:
                         <th title="{recall_title}">{recall_label}</th>
                         <th title="Share of random-control instances this rule's alerts touch; recall at or below it is chance">Chance{covered_suffix}</th>
                         <th title="Fraction detected by any rule (includes chance overlap)">Incidental</th>
-                        <th title="Share of this rule's alerts that touch none of its target typology's txns. NOT a production ops-queue false-positive rate; see docs/aml-scoring.md.">Off-target{covered_suffix}</th>
+                        <th title="Share of this rule's alerts that touch none of its target typology's txns, with that count of alerts in brackets. NOT a production ops-queue false-positive rate; see docs/aml-scoring.md.">Off-target{covered_suffix}</th>
                         <th title="Share of the txns in this rule's alerts that are planted target txns">Txn precision</th>
                         <th>Status</th>
                     </tr>
