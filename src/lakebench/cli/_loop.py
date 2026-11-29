@@ -10,16 +10,25 @@ written whatever happens, and carries the loop's own verdict under ``loop``.
 The benchmark and the planted-answer scoring run once, after the last
 iteration, from :func:`loop_finish`: the batch run's post-cycle block does not
 run for a loop.
+
+An iteration that passed its gates and its tag goes on to the investigator
+sessions and then the period close (:func:`loop_close`): table maintenance, a
+time-travel read of an older iteration, the storage measurement and the
+platform probe. Those are measurements: a source that returns nothing is
+recorded ``unknown`` and never fails the iteration.
 """
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import logging
 import time
-from collections.abc import Callable
+import types
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from lakebench._clock import utc_now
@@ -60,6 +69,20 @@ from lakebench.metrics.loop_record import HISTORY_SLICES, LOOP_SLICES
 from lakebench.spark.job import JobState, JobType
 
 logger = logging.getLogger(__name__)
+
+#: The period close reads back the iteration this many before the current one:
+#: two maintenance rounds old, the age a regulator's lookback would be.
+REPRODUCE_LAG = 2
+
+#: How many alerts the reproduce read takes, and how long it may run.
+REPRODUCE_ALERTS = 20
+REPRODUCE_TIMEOUT_S = 300
+
+#: The seed of the loop's hash selections when the config sets none.
+DEFAULT_SEED = 7
+
+#: The sources the period close adds to an iteration's record.
+PERIOD_SOURCES = ("investigators", "maintenance", "reproduce", "storage", "platform")
 
 
 def slices_for(k: int) -> list[int]:
@@ -112,6 +135,9 @@ class LoopContext:
     #: Set when the tag stage is reached: from then on the tables may carry
     #: this run's tags, so the run's end has tags to drop.
     tagged: bool = False
+    #: What the current iteration measured so far, by the name its record
+    #: gives it (``gates``, ``window_end``, the :data:`PERIOD_SOURCES`).
+    sources: dict[str, Any] = field(default_factory=dict)
 
 
 def loop_datagen(ctx: LoopContext, k: int) -> str | None:
@@ -369,16 +395,19 @@ def _gold_jobs(ctx: LoopContext) -> list[Any]:
 
 
 def loop_learning(ctx: LoopContext, k: int) -> str | None:
-    """The learning half of iteration *k*, after its stages: the gates, then
-    the tag stage. The gates are the AML batch gate over the iteration's own
-    gold-finalize job (crashed rules, zero alerts) and the TM verdict over every
-    gold-finalize job so far. The scoring is a stand-in carrying the job's own
-    alert count, because planted scoring runs once at the end. A job with
-    per-rule counts that sum to zero fails; a job whose log gave no counts only
-    warns that detection could not be confirmed, as a batch run does.
+    """The learning half of iteration *k*, after its stages: the gates, the tag
+    stage, then the investigator sessions. The gates are the AML batch gate
+    over the iteration's own gold-finalize job (crashed rules, zero alerts) and
+    the TM verdict over every gold-finalize job so far. The scoring is a
+    stand-in carrying the job's own alert count, because planted scoring runs
+    once at the end. A job with per-rule counts that sum to zero fails; a job
+    whose log gave no counts only warns that detection could not be confirmed,
+    as a batch run does.
 
-    The tag stage runs only when the gates pass. The iteration's record
-    (``cycles[k].loop``) is written whichever way it ends."""
+    The tag stage runs only when the gates pass, and the sessions and the
+    period close (:func:`loop_close`) only when the tag stage did. The
+    iteration's record (``cycles[k].loop``) is written whichever way it ends."""
+    ctx.sources = {}
     gold_jobs = _gold_jobs(ctx)
     if len(gold_jobs) < k:
         return f"gold-finalize left no job record for iteration {k}"
@@ -400,16 +429,56 @@ def loop_learning(ctx: LoopContext, k: int) -> str | None:
     if _report_tm_verdict(tm, "AML gate"):
         problems.extend(tm.get("problems") or [str(tm.get("reason"))])
     reason = "; ".join(problems) or None
-    gates = {
+    ctx.sources["gates"] = {
         "status": "fail" if reason else "pass",
         "seconds": time.time() - gates_start,
         "reason": reason,
     }
-    tag_job: JobMetrics | None = None
     if reason is None:
         tag_job, reason = _tag(ctx, k)
-    _record_iteration(ctx, k, gates, tag_job)
+        if tag_job is not None and tag_job.end_time:
+            ctx.sources["window_end"] = tag_job.end_time.isoformat()
+    if reason is None:
+        ctx.sources["investigators"] = investigate(ctx.cfg, ctx.run_id)
+    _record_iteration(ctx, k)
+    if reason is None:
+        loop_close(ctx, k)
     return reason
+
+
+def investigate(cfg: Any, run_id: str) -> dict[str, Any]:
+    """The investigator sessions of one iteration, on Trino, after the tag:
+    ``architecture.benchmark.investigator_sessions`` concurrent sessions, one
+    case each, IQ1 to IQ4 over the case and alert history so far. Returns
+    ``run_sessions``' record as it is (its ``status`` is shown beside the
+    verdict and never fails the iteration), or ``{"unknown": reason}`` when no
+    sessions are requested or the round could not run."""
+    from lakebench.benchmark import BenchmarkRunner
+    from lakebench.benchmark import investigator_sessions as inv
+
+    requested = cfg.architecture.benchmark.investigator_sessions
+    if not requested:
+        return {"unknown": "investigator sessions not requested"}
+    try:
+        print_info(f"Investigator sessions: {requested} requested...")
+        # The base run id lets the queries see every iteration's cases. There
+        # is no baseline round, and the window gives each of the four queries
+        # its full timeout.
+        record = inv.run_sessions(
+            BenchmarkRunner(cfg, tm_run_id=run_id),
+            requested,
+            {},
+            now=utc_now,
+            remaining_s=4 * (inv.MAX_QUERY_TIMEOUT_S + inv.CLEANUP_MARGIN_S),
+        )
+    except Exception as e:  # noqa: BLE001 -- a measurement; never fails the iteration
+        print_warning(f"Investigator sessions did not run ({type(e).__name__}: {e})")
+        return {"unknown": f"investigator sessions failed: {e}"}
+    print_info(
+        f"Investigator sessions: {record.get('status')} "
+        f"({record.get('sessions_run')} of {requested} ran)"
+    )
+    return record
 
 
 def _tag(ctx: LoopContext, k: int) -> tuple[JobMetrics | None, str | None]:
@@ -435,28 +504,342 @@ def _tag(ctx: LoopContext, k: int) -> tuple[JobMetrics | None, str | None]:
     return job, None
 
 
-def _record_iteration(
-    ctx: LoopContext, k: int, gates: dict[str, Any], tag_job: JobMetrics | None
-) -> None:
-    """Write iteration *k*'s record on its cycle, when it has one."""
+def _record_iteration(ctx: LoopContext, k: int) -> None:
+    """Write iteration *k*'s record on its cycle, when it has one, from what
+    the iteration measured so far (``ctx.sources``) and the cycle's own table
+    health."""
     run = ctx.collector.current_run
     if len(run.cycles) < k:
         return
     cycle = run.cycles[k - 1]
     start = cycle.datagen_start or (ctx.datagen.datagen_start if ctx.datagen else "")
-    end = tag_job.end_time.isoformat() if tag_job is not None and tag_job.end_time else None
+    sources = ctx.sources
     cycle.loop = loop_record.build_iteration(
         k,
         cycle.jobs,
         [e for e in ctx.events if e.get("k") == k],
         {
             "datagen_seconds": cycle.datagen_elapsed_seconds,
-            "gates": gates,
+            "gates": sources.get("gates"),
             "periods": ctx.periods,
-            "window": {"start": start or None, "end": end},
+            "window": {"start": start or None, "end": sources.get("window_end")},
             "history_table": ctx.cfg.architecture.tables.silver,
+            "table_health": cycle.table_health,
+            **{name: sources.get(name) for name in PERIOD_SOURCES},
         },
     )
+
+
+# -- period close -------------------------------------------------------------
+
+
+def _guarded(label: str, read: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """*read*'s record, or ``unknown`` with the reason when it raised: the
+    sources of the period close are measurements and never fail an iteration."""
+    try:
+        return read()
+    except Exception as e:  # noqa: BLE001 -- recorded as unknown
+        print_warning(f"{label.capitalize()} did not complete ({type(e).__name__}: {e})")
+        return {"unknown": f"{label} failed: {type(e).__name__}: {e}"}
+
+
+def _maintain(ctx: LoopContext) -> dict[str, Any]:
+    """Table maintenance as a batch run does it before its benchmark, called
+    directly: expire and orphan removal under a fresh budget, at the retention
+    the config resolves. Everything untagged expires, which is why the tag
+    stage runs first. Returns ``{maintenance_s, outcomes}``, or ``unknown``
+    when no operation ran."""
+    from lakebench.cli._run import PRE_BENCHMARK_MAINTENANCE_CAP, PRE_BENCHMARK_STATEMENT_TIMEOUT
+    from lakebench.cli._sustained import (
+        MaintenanceBudget,
+        _run_iceberg_maintenance,
+        resolve_maintenance_retention,
+    )
+
+    outcomes: list[dict[str, Any]] = []
+    began = time.time()
+    _run_iceberg_maintenance(
+        ctx.cfg,
+        ctx.k8s,
+        ctx.console,
+        ctx.journal,
+        retention_threshold=resolve_maintenance_retention(ctx.cfg),
+        timeout=PRE_BENCHMARK_STATEMENT_TIMEOUT,
+        budget=MaintenanceBudget(PRE_BENCHMARK_MAINTENANCE_CAP),
+        outcomes=outcomes,
+    )
+    seconds = round(time.time() - began, 2)
+    skipped = [o["skipped"] for o in outcomes if "skipped" in o]
+    if outcomes and len(skipped) == len(outcomes):
+        return {"unknown": str(skipped[0])}
+    return {"maintenance_s": seconds, "outcomes": outcomes}
+
+
+def _query_engine(
+    ctx: LoopContext,
+) -> tuple[Callable[[str, int], list[list[str | None]]], str] | str:
+    """``(run_tsv, catalog)`` over the pod maintenance runs on (the way the
+    storage measurement reaches it), or the reason there is none."""
+    from lakebench.modules.table_formats.iceberg.maintenance import (
+        find_maintenance_engine,
+        query_sql,
+    )
+
+    namespace = ctx.cfg.get_namespace()
+    engine, pod, catalog = find_maintenance_engine(ctx.cfg, namespace)
+    if engine is None or pod is None or catalog is None:
+        return "no maintenance engine pod was found"
+
+    def run_tsv(sql: str, timeout: int) -> list[list[str | None]]:
+        out = query_sql(engine, ctx.k8s, pod, namespace, sql, timeout=timeout)
+        return [[cell or None for cell in row] for row in csv.reader(io.StringIO(out)) if row]
+
+    return run_tsv, catalog
+
+
+#: The reproduce read: the alerts of the older iteration, picked by a hash of
+#: the seed and the alert's own values (an alert id is a uuid that changes from
+#: run to run), and the payments they cite, both as of the iteration's tag.
+REPRODUCE_SQL = """\
+WITH picked AS (
+  SELECT related_txn_ids
+  FROM {catalog}.{alerts} FOR VERSION AS OF '{tag}'
+  WHERE CARDINALITY(related_txn_ids) > 0
+  ORDER BY xxhash64(to_utf8(concat_ws('|', '{seed}', rule_id,
+                                      CAST(entity_id AS VARCHAR),
+                                      CAST(alert_ts AS VARCHAR)))),
+           rule_id, entity_id, alert_ts
+  LIMIT {limit}
+),
+cited AS (
+  SELECT u.uetr FROM picked CROSS JOIN UNNEST(picked.related_txn_ids) AS u(uetr)
+)
+SELECT COUNT(*)
+FROM {catalog}.{transactions} FOR VERSION AS OF '{tag}' t
+JOIN cited ON t.uetr = cited.uetr
+"""
+
+
+def reproduce(
+    cfg: Any,
+    run_id: str,
+    k: int,
+    run_tsv: Callable[[str, int], list[list[str | None]]],
+    catalog: str,
+    *,
+    seed: int | None = None,
+) -> dict[str, Any]:
+    """Show what the platform knew :data:`REPRODUCE_LAG` iterations ago: 20
+    alerts of iteration ``k - 2`` with their payments, read ``FOR VERSION AS
+    OF`` that iteration's tag. Records ``reproduce_s`` (the read's time),
+    ``rows`` (payments read) and ``status``: ``pass`` with rows, ``fail``
+    without (the tag no longer reads, or the read failed). A fail is shown
+    beside the verdict and never fails the iteration. Before iteration 3 there
+    is nothing old enough: ``{"skipped": reason}``."""
+    from lakebench.spark.scripts.loop_common import tag_name
+
+    older = k - REPRODUCE_LAG
+    if older < 1:
+        return {"skipped": "no iteration old enough"}
+    if seed is None:
+        seed = getattr(cfg.architecture.workload.loop, "seed", None)
+        seed = DEFAULT_SEED if seed is None else int(seed)
+    tables = cfg.architecture.tables
+    sql = REPRODUCE_SQL.format(
+        catalog=catalog,
+        alerts=tables.gold_alerts,
+        transactions=tables.silver,
+        tag=tag_name(older, run_id),
+        seed=int(seed),
+        limit=REPRODUCE_ALERTS,
+    )
+    began = time.time()
+    try:
+        out = run_tsv(sql, REPRODUCE_TIMEOUT_S)
+        rows = int(float(out[0][0])) if out and out[0] and out[0][0] else 0
+        failure = None if rows else f"no payments were read at the tag of iteration {older}"
+    except Exception as e:  # noqa: BLE001 -- a tag that no longer reads is the finding
+        rows = 0
+        failure = f"the read at the tag of iteration {older} failed: {e}"
+    record: dict[str, Any] = {
+        "reproduce_s": round(time.time() - began, 2),
+        "rows": rows,
+        "status": "pass" if failure is None else "fail",
+    }
+    if failure is not None:
+        record["reason"] = failure
+        print_warning(f"Reproduce: {failure}")
+    else:
+        print_info(f"Reproduce: {rows} payments read at the tag of iteration {older}")
+    return record
+
+
+def _reproduce(ctx: LoopContext, k: int) -> dict[str, Any]:
+    if k - REPRODUCE_LAG < 1:
+        return {"skipped": "no iteration old enough"}
+    engine = _query_engine(ctx)
+    if isinstance(engine, str):
+        return {"unknown": engine}
+    run_tsv, catalog = engine
+    return reproduce(ctx.cfg, ctx.run_id, k, run_tsv, catalog)
+
+
+def _measure_storage(ctx: LoopContext) -> dict[str, Any]:
+    """The existing storage measurement of a deployed run; it never raises."""
+    from lakebench.metrics.storage_multiple import measure_run
+
+    return measure_run(ctx.cfg, ctx.k8s, None, ctx.collector.current_run)
+
+
+def _collect_platform(ctx: LoopContext, start: datetime, end: datetime) -> dict[str, Any]:
+    """The platform probe over the iteration's window, through the collector a
+    batch run uses at its end. The per-pod time series are left out of the
+    record: they are large and the per-pod figures say the same."""
+    if not ctx.cfg.observability.enabled:
+        return {"absent": "observability off"}
+    from lakebench.cli._sustained import _collect_platform_metrics
+
+    holder = types.SimpleNamespace(start_time=start, end_time=end, platform_metrics=None)
+    _collect_platform_metrics(ctx.cfg, holder)
+    probe = holder.platform_metrics
+    if not probe:
+        return {"unknown": "no platform metrics were returned"}
+    if not probe.get("pods"):
+        return {"unknown": str(probe.get("collection_error") or "no pod reported")}
+    return {key: value for key, value in probe.items() if key != "series"}
+
+
+def loop_close(ctx: LoopContext, k: int) -> None:
+    """The period close of iteration *k*, after the tag and the investigator
+    sessions: table maintenance, the time-travel read of iteration k - 2, the
+    storage measurement and the platform probe, then the iteration's record
+    again with them. The window ends with the storage measurement. Each source
+    that returns nothing is ``unknown`` with its reason; none fails the
+    iteration."""
+    run = ctx.collector.current_run
+    sources = ctx.sources
+    sources["maintenance"] = _guarded("maintenance", lambda: _maintain(ctx))
+    # What the last iteration's maintenance did, as a batch run keeps its own;
+    # the storage measurement below reads it.
+    run.maintenance_outcomes = list(sources["maintenance"].get("outcomes") or [])
+    sources["reproduce"] = _guarded("reproduce", lambda: _reproduce(ctx, k))
+    sources["storage"] = _guarded("storage measurement", lambda: _measure_storage(ctx))
+    end = utc_now()
+    sources["window_end"] = end.isoformat()
+    cycle = run.cycles[k - 1] if len(run.cycles) >= k else None
+    began = (cycle.datagen_start if cycle else "") or (
+        ctx.datagen.datagen_start if ctx.datagen else ""
+    )
+    if began:
+        start = datetime.fromisoformat(began)
+        sources["platform"] = _guarded("platform probe", lambda: _collect_platform(ctx, start, end))
+    else:
+        sources["platform"] = {"unknown": "the iteration's start was not recorded"}
+    _record_iteration(ctx, k)
+
+
+# -- the loop table -----------------------------------------------------------
+
+_HEADLINE_COLUMNS = (
+    ("iter", 4, ">"),
+    ("month", 7, "<"),
+    ("rows M", 6, ">"),
+    ("s/Mrow", 6, ">"),
+    ("biz s", 5, ">"),
+    ("inv p50", 7, ">"),
+    ("maint s/GB", 10, ">"),
+    ("meta/GB", 8, ">"),
+)
+_BUSINESS_COLUMNS = (
+    ("alerts", 6, ">"),
+    ("ML", 2, ">"),
+    ("escal", 5, ">"),
+    ("pending", 7, ">"),
+    ("model", 5, ">"),
+)
+
+
+def _human_bytes(value: float | None) -> str | None:
+    if value is None:
+        return None
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if value < 1000 or unit == "GiB":
+            return f"{value:.0f} {unit}" if value >= 100 or unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return None  # unreachable
+
+
+def _fmt(value: Any, spec: str) -> str | None:
+    return None if value is None else format(value, spec)
+
+
+def _table_cells(cycle: Any) -> tuple[list[str | None], list[str | None]]:
+    """The cells of one iteration's row: the headline columns, then the
+    business ones. None prints as ``-``. ML and model are not measured yet."""
+    loop = cycle.loop or {}
+    system = loop.get("system") or {}
+    norm = system.get("normalised") or {}
+    spark = system.get("spark") or {}
+    months = loop.get("months") or {}
+    complete = months.get("complete") or []
+    # The newest month in the data: the one after the last complete month.
+    month = (
+        loop_record.month_label(loop_record.month_number(complete[-1]) + 1) if complete else None
+    )
+    rows = loop.get("history_rows")
+    headline = [
+        str(loop.get("k")),
+        month,
+        _fmt(rows / 1e6 if rows else None, ".1f"),
+        _fmt(norm.get("business_seconds_per_mrow"), ".1f"),
+        _fmt(spark.get("business_seconds"), ".0f"),
+        _fmt(system.get("investigator_p50_s"), ".2f"),
+        _fmt(norm.get("maintenance_s_per_gb"), ".2f"),
+        _human_bytes(norm.get("metadata_bytes_per_gb")),
+    ]
+    gold = next((j for j in cycle.jobs if getattr(j, "job_type", "") == "gold-finalize"), None)
+    by_rule = getattr(gold, "alerts_by_rule", None) or {}
+    tm_ops = getattr(gold, "tm_ops", None) or {}
+    escalated = (tm_ops.get("funnel") or {}).get("escalated")
+    dispositions = tm_ops.get("alerts_by_disposition")
+    pending = dispositions.get("pending_l1", 0) if isinstance(dispositions, dict) else None
+    business = [
+        _fmt(sum(by_rule.values()) if by_rule else None, "d"),
+        None,
+        _fmt(escalated, "d"),
+        _fmt(pending, "d"),
+        None,
+    ]
+    return headline, business
+
+
+def loop_table_lines(cycles: Sequence[Any]) -> list[str]:
+    """The loop table, one line per iteration after the header: the headline
+    columns, a bar, then the business ones. A column the run did not measure,
+    or a stage not built yet, prints ``-``."""
+
+    def line(headline: Sequence[str | None], business: Sequence[str | None]) -> str:
+        def cells(columns: Sequence[tuple[str, int, str]], values: Sequence[str | None]) -> str:
+            return "  ".join(
+                format("-" if value is None else value, f"{align}{width}")
+                for (_, width, align), value in zip(columns, values, strict=True)
+            )
+
+        return f"{cells(_HEADLINE_COLUMNS, headline)} | {cells(_BUSINESS_COLUMNS, business)}"
+
+    head = line([c[0] for c in _HEADLINE_COLUMNS], [c[0] for c in _BUSINESS_COLUMNS])
+    return [head, *(line(*_table_cells(c)) for c in cycles if getattr(c, "loop", None))]
+
+
+def print_loop_table(console: Any, run: Any) -> None:
+    """Print the loop table after the scorecard, when the run has iterations."""
+    lines = loop_table_lines(run.cycles)
+    if len(lines) < 2:
+        return
+    console.print()
+    console.print("[bold]Loop iterations[/bold]")
+    for text in lines:
+        console.print(text, markup=False, highlight=False, soft_wrap=True)
 
 
 def loop_finish(ctx: LoopContext) -> str | None:
@@ -599,6 +982,9 @@ def loop_end(ctx: LoopContext, *, interrupted: Any = None) -> None:
     else:
         status = "unknown"
     run.loop = {"status": status, "failed_iteration": ctx.failed_iteration}
+    summary = loop_record.loop_summary([c.loop for c in run.cycles if c.loop])
+    if summary:
+        run.loop["summary"] = summary
     loop_cleanup(ctx, interrupted)
 
 

@@ -3605,10 +3605,14 @@ class MetricsCollector:
         ]:
             try:
                 # Continuous AML gold's detection state between passes
-                # (gold_refresh_financial) is working state, not gold; it is
-                # left out of the same listing, as it changes while measured.
+                # (gold_refresh_financial) and a loop run's own artefacts are
+                # working state, not gold; they are left out of the same
+                # listing. Nothing writes the loop prefix in a batch run, so
+                # its figure is the one it always had.
                 info = (
-                    s3_client.get_bucket_size(bucket, exclude_prefix=GOLD_INCREMENTAL_PREFIX)
+                    s3_client.get_bucket_size(
+                        bucket, exclude_prefix=(GOLD_INCREMENTAL_PREFIX, "_ml_loop/")
+                    )
                     if layer == "gold"
                     else s3_client.get_bucket_size(bucket)
                 )

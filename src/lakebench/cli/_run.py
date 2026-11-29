@@ -3914,6 +3914,10 @@ def _run_once(
                 pipeline_success = apply_save_gate(run_metrics, pipeline_success, print_error)
                 if pipeline_success:
                     _print_pipeline_scorecard(pb, results, _datagen_elapsed, benchmark_qph)
+                    if _run_mode == "loop":
+                        from lakebench.cli._loop import print_loop_table
+
+                        print_loop_table(console, run_metrics)
             except Exception as e:
                 console.print(f"  [yellow]Could not build pipeline benchmark: {e}[/yellow]")
                 # Fallback summary if scorecard build failed

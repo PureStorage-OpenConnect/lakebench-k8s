@@ -1018,7 +1018,7 @@ def build_experiment(metrics: Any) -> dict[str, Any] | None:
         "results": _results(metrics, mode),
         "lakebench": experiment_lakebench(metrics.provenance),
     }
-    investigators = _investigators(metrics, inputs)
+    investigators = _investigators(metrics, inputs, mode)
     if investigators is not None:
         exp["investigators"] = investigators
     # Diagnostic, AML batch only: where gold-finalize's time went.
@@ -1028,17 +1028,23 @@ def build_experiment(metrics: Any) -> dict[str, Any] | None:
     return exp
 
 
-def _investigators(metrics: Any, inputs: Mapping[str, Any]) -> dict[str, Any] | None:
+def _investigators(metrics: Any, inputs: Mapping[str, Any], mode: str) -> dict[str, Any] | None:
     """``experiment.investigators = {requested, run}`` when the config set
     ``benchmark.investigator_sessions``, else None. ``run`` is the number of
-    sessions that executed (``continuous.investigators.sessions_run``), 0 when
-    the round was skipped or never recorded: the identity key ``investigator
-    sessions`` reads it (an outcome condition, so a lowered or skipped round
-    compares as not like-for-like with one that ran at N)."""
+    sessions that executed (``continuous.investigators.sessions_run``; for a
+    loop run, the last iteration's ``sessions_run``), 0 when the round was
+    skipped or never recorded: the identity key ``investigator sessions`` reads
+    it (an outcome condition, so a lowered or skipped round compares as not
+    like-for-like with one that ran at N)."""
     requested = inputs.get("investigator_sessions")
     if requested is None:
         return None
-    inv = (getattr(metrics, "continuous", None) or {}).get("investigators")
+    if mode == "loop":
+        cycles = getattr(metrics, "cycles", None) or []
+        loop = (getattr(cycles[-1], "loop", None) if cycles else None) or {}
+        inv = (loop.get("system") or {}).get("investigators")
+    else:
+        inv = (getattr(metrics, "continuous", None) or {}).get("investigators")
     ran = inv.get("sessions_run") if isinstance(inv, Mapping) else None
     if isinstance(ran, bool) or not isinstance(ran, int):
         ran = 0

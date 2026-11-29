@@ -108,6 +108,11 @@ def world(monkeypatch):
         submit_fail=None,
         app_fail=None,
         inflight=[],
+        # Period close: payments the reproduce read returns, an investigator
+        # record (None: sessions not requested), and a seam that raises.
+        reproduce_rows=31,
+        investigators=None,
+        raises=None,
     )
 
     class Deployer:
@@ -220,6 +225,44 @@ def world(monkeypatch):
     monkeypatch.setattr(
         _loop, "_write_periods", lambda ctx: calls.add("periods", [dict(p) for p in ctx.periods])
     )
+
+    def investigate(cfg, run_id):
+        calls.add("investigate", run_id)
+        return state.investigators or {"unknown": "investigator sessions not requested"}
+
+    def maintain(ctx):
+        calls.add("maintenance")
+        if state.raises == "maintenance":
+            raise RuntimeError("trino is gone")
+        return {"maintenance_s": 3.0, "outcomes": [{"kind": "expire", "succeeded": 4}]}
+
+    def query_engine(ctx):
+        def run_tsv(sql, timeout):
+            calls.add("reproduce", sql)
+            return [[str(state.reproduce_rows)]]
+
+        return run_tsv, "lakehouse"
+
+    def measure_storage(ctx):
+        calls.add("storage")
+        gib = 1024**3
+        return {
+            "tables": [
+                {"table": "silver.transactions", "layer": "silver", "metadata_bytes": 2048.0}
+            ],
+            "layers": {"silver": {"current_bytes": 2.0 * gib}},
+            "excluded": {"ML loop (<gold>/_ml_loop/)": 664.0},
+        }
+
+    def collect_platform(ctx, start, end):
+        calls.add("platform", start, end)
+        return {"absent": "observability off"}
+
+    monkeypatch.setattr(_loop, "investigate", investigate)
+    monkeypatch.setattr(_loop, "_maintain", maintain)
+    monkeypatch.setattr(_loop, "_query_engine", query_engine)
+    monkeypatch.setattr(_loop, "_measure_storage", measure_storage)
+    monkeypatch.setattr(_loop, "_collect_platform", collect_platform)
     state.calls = calls
     return state
 
@@ -516,7 +559,7 @@ def test_benchmark_and_planted_scoring_run_once_after_the_last_iteration(world):
     assert run.financial_scoring["status"] == "scored"
     assert ctx.benchmark_qph == 321.5
     # The cleanup of the run's tags is recorded beside the verdict (below).
-    verdict = {key: v for key, v in run.loop.items() if key != "cleanup"}
+    verdict = {key: v for key, v in run.loop.items() if key not in ("cleanup", "summary")}
     assert verdict == {"status": "pass", "failed_iteration": None}
 
 
@@ -625,7 +668,8 @@ def test_an_interrupt_during_iteration_two_deploys_nothing_after_it(world):
     assert not names & {"runner", "benchmark", "scoring"}
     # Nothing says the run passed or which iteration failed: the record's
     # interrupt block says why it stopped.
-    assert ctx.collector.current_run.loop == {"status": "unknown", "failed_iteration": None}
+    loop = ctx.collector.current_run.loop
+    assert (loop["status"], loop["failed_iteration"]) == ("unknown", None)
 
 
 def test_a_run_that_never_finished_reads_unknown(world):
@@ -1231,3 +1275,154 @@ def test_a_cleanup_that_fails_fails_the_run_and_names_the_tag_prefix(world, monk
     rec["success"] = False
     rec["failure_reasons"] = list(run.failure_reasons)
     assert V.verdict_from_record(rec).status == "FAILED"
+
+
+# ---------------------------------------------------------------------------
+# Period close: the learning hook's last stage, maintenance, reproduce, storage
+# ---------------------------------------------------------------------------
+
+
+def _names(world) -> list[str]:
+    return [e[0] for e in world.calls.events]
+
+
+def test_each_iteration_is_tagged_before_its_maintenance_runs(world):
+    ctx = _ctx(world, n=3)
+    assert run_loop(ctx, 3)["stopped_at"] is None
+    order = [
+        e[1] if e[0] == "app" else e[0]
+        for e in world.calls.events
+        if e[0] in ("app", "maintenance") and (e[0] == "maintenance" or e[1] == "loop-tag")
+    ]
+    # Maintenance expires everything untagged at zero seconds, so the tag of
+    # an iteration is always taken first.
+    assert order == ["loop-tag", "maintenance"] * 3
+
+
+def test_period_close_follows_the_investigator_sessions_in_a_fixed_order(world):
+    ctx = _ctx(world, n=3)
+    assert run_loop(ctx, 3)["stopped_at"] is None
+    steps = ("investigate", "maintenance", "reproduce", "storage", "platform")
+    seen = [
+        "tag" if e[0] == "app" else e[0]
+        for e in world.calls.events
+        if (e[0] == "app" and e[1] == "loop-tag") or e[0] in steps
+    ]
+    # Reproduce reads iteration 1 back from the third iteration on.
+    assert seen == [
+        *("tag", "investigate", "maintenance", "storage", "platform"),
+        *("tag", "investigate", "maintenance", "storage", "platform"),
+        *("tag", "investigate", "maintenance", "reproduce", "storage", "platform"),
+    ]
+    assert world.calls.named("investigate") == [("investigate", RUN_ID)] * 3
+
+
+def test_reproduce_runs_from_the_third_iteration_at_the_tag_two_back(world):
+    import re
+
+    ctx = _ctx(world, n=4)
+    assert run_loop(ctx, 4)["stopped_at"] is None
+    reads = [re.findall(r"FOR VERSION AS OF '(\w+)'", e[1]) for e in world.calls.named("reproduce")]
+    assert [{t.rsplit("_c", 1)[1] for t in r} for r in reads] == [{"1"}, {"2"}]
+    cycles = ctx.collector.current_run.cycles
+    assert [c.loop["system"]["reproduce"] for c in cycles[:2]] == [
+        {"skipped": "no iteration old enough"}
+    ] * 2
+    assert [c.loop["system"]["reproduce"]["status"] for c in cycles[2:]] == ["pass", "pass"]
+
+
+def test_the_iteration_record_holds_the_system_block_and_ends_at_the_storage_measurement(world):
+    ctx = _ctx(world, n=3)
+    assert run_loop(ctx, 3)["stopped_at"] is None
+    run = ctx.collector.current_run
+    first = run.cycles[0].loop
+    system = first["system"]
+    assert system["maintenance"] == {
+        "maintenance_s": 3.0,
+        "outcomes": [{"kind": "expire", "succeeded": 4}],
+    }
+    assert system["storage"]["tags_live"] == 1 and system["storage"]["loop_storage_bytes"] == 664.0
+    assert system["investigators"]["status"] == "unknown"
+    assert system["platform"] == {"absent": "observability off"}
+    assert system["table_health"]["status"] == "unknown"
+    # The window ends after the storage measurement, and the platform probe
+    # reads exactly that window.
+    [(_, start, end), *_] = world.calls.named("platform")
+    assert (first["window"]["start"], first["window"]["end"]) == (
+        start.isoformat(),
+        end.isoformat(),
+    )
+    assert end > start
+    # The run keeps the last iteration's outcomes, as a batch run keeps its own.
+    assert run.maintenance_outcomes == [{"kind": "expire", "succeeded": 4}]
+    # The last iteration is tagged one more than the first.
+    assert run.cycles[2].loop["system"]["storage"]["tags_live"] == 3
+
+
+def test_the_iterations_own_table_health_is_read_into_the_record(world):
+    ctx = _ctx(world, n=3)
+    run = ctx.collector.current_run
+    health = {"silver_data_file_count": 16, "silver_snapshot_count": 3}
+    for k in (1, 2):
+        assert _loop.loop_datagen(ctx, k) is None
+        run.jobs.append(_gold(k))
+        run.cycles.append(CycleMetrics(cycle_index=k - 1, table_health=dict(health)))
+        assert _loop.loop_learning(ctx, k) is None
+    assert run.cycles[0].loop["system"]["table_health"] == health
+
+
+def test_a_reproduce_with_no_rows_is_fail_beside_a_run_that_still_passes(world):
+    world.reproduce_rows = 0
+    ctx = _ctx(world, n=3)
+    out = run_loop(ctx, 3)
+    assert out["stopped_at"] is None and out["reason"] is None
+    run = ctx.collector.current_run
+    third = run.cycles[2].loop
+    assert third["system"]["reproduce"]["status"] == "fail"
+    assert third["system"]["reproduce"]["rows"] == 0
+    assert (third["status"], third["reason"]) == ("pass", None)
+    assert run.loop["status"] == "pass"
+
+
+def test_a_source_that_fails_in_period_close_is_unknown_and_the_iteration_passes(world):
+    world.raises = "maintenance"
+    ctx = _ctx(world, n=3)
+    assert run_loop(ctx, 3)["stopped_at"] is None
+    first = ctx.collector.current_run.cycles[0].loop
+    assert first["system"]["maintenance"] == {
+        "status": "unknown",
+        "reason": "maintenance failed: RuntimeError: trino is gone",
+    }
+    assert first["status"] == "pass"
+    # The rest of the close still ran.
+    assert "storage" in _names(world) and "platform" in _names(world)
+
+
+def test_a_failed_iteration_runs_no_period_close(world):
+    ctx = _ctx(world)
+    ctx.collector.current_run.jobs.append(_gold(1, tm="fail"))
+    ctx.collector.current_run.cycles.append(CycleMetrics(cycle_index=0))
+    assert _loop.loop_learning(ctx, 1) is not None
+    assert not set(_names(world)) & {"investigate", "maintenance", "reproduce", "storage"}
+    # Its record is still written, with what was not measured unknown.
+    record = ctx.collector.current_run.cycles[0].loop
+    assert record["status"] == "fail"
+    assert record["system"]["maintenance"]["status"] == "unknown"
+
+
+def test_the_loop_block_carries_the_summary_of_the_headline_series(world):
+    ctx = _ctx(world, n=3)
+    assert run_loop(ctx, 3)["stopped_at"] is None
+    summary = ctx.collector.current_run.loop["summary"]
+    assert set(summary) == {
+        "business_seconds_per_mrow",
+        "business_seconds",
+        "investigator_p50_s",
+        "maintenance_s_per_gb",
+        "metadata_bytes_per_gb",
+    }
+    assert len(summary["maintenance_s_per_gb"]["per_iteration"]) == 3
+    assert summary["maintenance_s_per_gb"]["last"] == pytest.approx(3.0 / 2.0)
+    assert summary["investigator_p50_s"]["last"] is None
+    # What the record saves, jq '.loop.summary' reads.
+    assert json.loads(json.dumps(ctx.collector.current_run.to_dict()))["loop"]["summary"] == summary

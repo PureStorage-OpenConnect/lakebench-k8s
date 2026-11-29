@@ -9,6 +9,13 @@ Months are measured, not assumed. ``loop-tag`` reports the first and last
 transaction time of silver at each iteration; the months between them are the
 complete ones, and the month the newest transaction falls in is partial. A
 stage that was not built is absent from ``stages``, never null.
+
+The record's ``system`` block reads what the platform did: the Spark stages, the
+investigator sessions, table maintenance, the storage the tables occupy, the
+time-travel read of an older iteration and the platform probe. A source that
+returned nothing is ``unknown`` with its reason and never fails the iteration.
+Four curves and one companion are the headline of the run; :func:`loop_summary`
+holds their series.
 """
 
 from __future__ import annotations
@@ -57,6 +64,35 @@ STAGE_ORDER: dict[str, str] = {
 }
 
 NO_NEW_MONTH = "no new complete month"
+
+#: The storage measurement's label for the bytes under ``<gold>/_ml_loop/``,
+#: which it leaves out of every layer (``metrics/storage_multiple.py``).
+ML_LOOP_EXCLUDED = "ML loop (<gold>/_ml_loop/)"
+
+#: What the retained snapshots of a loop cost, and why: the pipeline rewrites
+#: silver in full each iteration, so a tag pins a whole copy.
+STORAGE_LABEL = "full-copy retention under rebuild-per-period"
+
+#: Bytes in a GB as the repository counts them (GiB).
+GIB = 1024**3
+
+#: Registry id of each headline series, by the series' name in the summary.
+HEADLINE_IDS: dict[str, str] = {
+    "loop_business_seconds_per_mrow": "business_seconds_per_mrow",
+    "loop_business_seconds": "business_seconds",
+    "loop_investigator_p50_seconds": "investigator_p50_s",
+    "loop_maintenance_seconds_per_gb": "maintenance_s_per_gb",
+    "loop_metadata_bytes_per_gb": "metadata_bytes_per_gb",
+}
+
+#: Where each headline series sits in an iteration record.
+HEADLINE_PATHS: dict[str, tuple[str, ...]] = {
+    "business_seconds_per_mrow": ("system", "normalised", "business_seconds_per_mrow"),
+    "business_seconds": ("system", "spark", "business_seconds"),
+    "investigator_p50_s": ("system", "investigator_p50_s"),
+    "maintenance_s_per_gb": ("system", "normalised", "maintenance_s_per_gb"),
+    "metadata_bytes_per_gb": ("system", "normalised", "metadata_bytes_per_gb"),
+}
 
 
 class LoopEventError(ValueError):
@@ -230,6 +266,152 @@ def _stages(jobs: Iterable[Any], events: Sequence[Mapping[str, Any]], sources: M
     return {name: found[name] for name in STAGE_ORDER if name in found}
 
 
+def unknown(reason: str) -> dict[str, str]:
+    """A source that returned nothing: ``unknown`` and why."""
+    return {"status": "unknown", "reason": reason}
+
+
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _total(values: Iterable[Any]) -> float | None:
+    """The sum of the numbers in *values*, None when there are none."""
+    found = [n for n in (_number(v) for v in values) if n is not None]
+    return sum(found) if found else None
+
+
+def _per(value: float | None, divisor: float | None) -> float | None:
+    if value is None or not divisor:
+        return None
+    return round(value / divisor, 4)
+
+
+def _source(sources: Mapping[str, Any], name: str) -> dict[str, Any]:
+    """Source *name* as the record keeps it: what the CLI measured, or
+    ``unknown`` with its reason when it measured nothing or said it could not."""
+    value = sources.get(name)
+    label = name.replace("_", " ")
+    if not isinstance(value, Mapping) or not value:
+        return unknown(f"{label} was not measured")
+    if set(value) == {"unknown"}:
+        return unknown(str(value["unknown"]))
+    return dict(value)
+
+
+def _spark(stages: Mapping[str, Any], jobs: Sequence[Any]) -> dict[str, Any]:
+    """What the iteration's Spark stages cost. Datagen is not a Spark job and
+    the gates are measurement, so business seconds are the business-class jobs
+    alone."""
+    by_stage: dict[str, dict[str, Any]] = {}
+    for job in jobs:
+        mapped = JOB_STAGES.get(getattr(job, "job_type", ""))
+        if mapped is None or mapped[0] not in stages:
+            continue
+        name, load_class = mapped
+        by_stage[name] = {
+            "seconds": stages[name]["seconds"],
+            "cpu_seconds_requested": _number(getattr(job, "cpu_seconds_requested", None)),
+            "executors": getattr(job, "executor_count", None),
+            "input_gb": _number(getattr(job, "input_size_gb", None)),
+            "output_gb": _number(getattr(job, "output_size_gb", None)),
+            "load_class": load_class,
+        }
+    business = [v for v in by_stage.values() if v["load_class"] == "business"]
+    return {
+        "business_seconds": _total(v["seconds"] for v in business),
+        "business_core_seconds": _total(v["cpu_seconds_requested"] for v in business),
+        "measurement_seconds": _total(
+            st["seconds"] for st in stages.values() if st["load_class"] == "measurement"
+        ),
+        "by_stage": by_stage,
+    }
+
+
+def investigator_p50(record: Mapping[str, Any]) -> float | None:
+    """The slowest query's median over the sessions: the largest per-query
+    ``p50_s`` of the investigator record, the query an analyst waits on longest.
+    None when no query has one."""
+    latency = record.get("latency")
+    if not isinstance(latency, Mapping):
+        return None
+    found = [
+        n
+        for q in latency.values()
+        if isinstance(q, Mapping) and (n := _number(q.get("p50_s"))) is not None
+    ]
+    return max(found) if found else None
+
+
+def _storage(sources: Mapping[str, Any], k: int) -> dict[str, Any]:
+    """The storage measurement with the loop's own bytes beside it, or unknown
+    when the measurement said it did not measure."""
+    block = _source(sources, "storage")
+    if block.get("status") == "unknown":
+        return block
+    if block.get("not_measured"):
+        return unknown(str(block["not_measured"]))
+    excluded = block.get("excluded")
+    loop_bytes = (
+        _number(excluded.get(ML_LOOP_EXCLUDED, 0.0)) if isinstance(excluded, Mapping) else None
+    )
+    return {
+        **block,
+        "loop_storage_bytes": loop_bytes,
+        "tags_live": k,
+        "label": STORAGE_LABEL,
+    }
+
+
+def _silver_gb(storage: Mapping[str, Any]) -> float | None:
+    layers = storage.get("layers")
+    silver = layers.get("silver") if isinstance(layers, Mapping) else None
+    current = _number(silver.get("current_bytes")) if isinstance(silver, Mapping) else None
+    return current / GIB if current else None
+
+
+def _metadata_bytes(storage: Mapping[str, Any]) -> float | None:
+    """Every object under every table's ``metadata/`` prefix, over bronze,
+    silver and gold."""
+    tables = storage.get("tables")
+    if not isinstance(tables, Sequence):
+        return None
+    return _total(t.get("metadata_bytes") for t in tables if isinstance(t, Mapping))
+
+
+def _system(
+    k: int,
+    stages: Mapping[str, Any],
+    jobs: Sequence[Any],
+    history_rows: Any,
+    sources: Mapping[str, Any],
+) -> dict[str, Any]:
+    spark = _spark(stages, jobs)
+    storage = _storage(sources, k)
+    investigators = _source(sources, "investigators")
+    maintenance = _source(sources, "maintenance")
+    silver_gb = _silver_gb(storage)
+    million_rows = (_number(history_rows) or 0.0) / 1e6
+    return {
+        "spark": spark,
+        "normalised": {
+            "business_seconds_per_mrow": _per(spark["business_seconds"], million_rows),
+            "business_core_seconds_per_mrow": _per(spark["business_core_seconds"], million_rows),
+            "metadata_bytes_per_gb": _per(_metadata_bytes(storage), silver_gb),
+            "maintenance_s_per_gb": _per(_number(maintenance.get("maintenance_s")), silver_gb),
+        },
+        "investigators": investigators,
+        "investigator_p50_s": investigator_p50(investigators),
+        "storage": storage,
+        "table_health": _source(sources, "table_health"),
+        "maintenance": maintenance,
+        "reproduce": _source(sources, "reproduce"),
+        "platform": _source(sources, "platform"),
+    }
+
+
 def build_iteration(
     k: int,
     jobs: Iterable[Any],
@@ -239,8 +421,10 @@ def build_iteration(
     """The record of iteration *k* (``cycles[k - 1].loop``).
 
     *jobs*: the iteration's job records (``job_type``, ``success``,
-    ``elapsed_seconds``, ``error_message``). *events*: its ``[loop]`` events.
-    *sources*, what the CLI measured itself, all optional:
+    ``elapsed_seconds``, ``error_message``, and for the Spark stage figures
+    ``cpu_seconds_requested``, ``executor_count``, ``input_size_gb``,
+    ``output_size_gb``). *events*: its ``[loop]`` events. *sources*, what the CLI
+    measured itself, all optional:
 
     - ``datagen_seconds``: the iteration's datagen time.
     - ``gates``: ``{status, seconds, reason}`` of the gates.
@@ -248,14 +432,23 @@ def build_iteration(
     - ``window``: ``{start, end}`` of the iteration.
     - ``history_table``: the silver transactions table the history size is read
       from (default ``silver.transactions``).
+    - ``investigators``, ``maintenance``, ``storage``, ``table_health``,
+      ``reproduce``, ``platform``: the records of the period close. Missing, or
+      ``{"unknown": reason}``, they are recorded ``unknown``; a storage
+      measurement that says ``not_measured`` is too. A reproduce read that was
+      skipped (``{"skipped": reason}``) and a platform probe that is off
+      (``{"absent": reason}``) are kept as they are.
 
     A value that was not measured is None, never a stand-in. The iteration
-    fails when a stage did, with the first failing stage's reason.
+    fails when a stage did, with the first failing stage's reason; a source of
+    the ``system`` block never fails it.
     """
+    jobs = list(jobs)
     stages = _stages(jobs, events, sources)
     failing = [s for s in stages.values() if s["status"] == "fail"]
     table = sources.get("history_table") or "silver.transactions"
     history = [e for e in events if e["event"] == "tag" and e.get("table") == table]
+    history_rows = history[-1].get("total_records") if history else None
     periods = sources.get("periods") or []
     months: dict[str, Any] | None = None
     if any(int(p["k"]) == k for p in periods):
@@ -267,8 +460,77 @@ def build_iteration(
         "k": k,
         "months": months,
         "window": sources.get("window"),
-        "history_rows": history[-1].get("total_records") if history else None,
+        "history_rows": history_rows,
         "stages": stages,
         "status": "fail" if failing else "pass",
         "reason": failing[0]["reason"] if failing else None,
+        "system": _system(k, stages, jobs, history_rows, sources),
     }
+
+
+# -- the run's summary ------------------------------------------------------
+
+
+def _dig(record: Mapping[str, Any], path: Sequence[str]) -> Any:
+    value: Any = record
+    for key in path:
+        if not isinstance(value, Mapping):
+            return None
+        value = value.get(key)
+    return value
+
+
+def _slope(points: Sequence[tuple[int, float]]) -> float | None:
+    """The least-squares slope per iteration, None for fewer than two points."""
+    if len(points) < 2:
+        return None
+    n = len(points)
+    mean_x = sum(x for x, _ in points) / n
+    mean_y = sum(y for _, y in points) / n
+    spread = sum((x - mean_x) ** 2 for x, _ in points)
+    if not spread:
+        return None
+    return round(sum((x - mean_x) * (y - mean_y) for x, y in points) / spread, 6)
+
+
+def _series_summary(points: Sequence[tuple[int, Any]]) -> dict[str, Any]:
+    """One series: every iteration's value, and the trend read from the second
+    iteration on, because the first carries the starting history. An iteration
+    that measured nothing is None in the list and is left out of the trend."""
+    later = [(k, n) for k, v in points if k >= 2 and (n := _number(v)) is not None]
+    first = later[0][1] if later else None
+    last = later[-1][1] if later else None
+    growth = None
+    if len(later) >= 2 and first:
+        growth = round(last / first, 6)  # type: ignore[operator]
+    return {
+        "first": first,
+        "last": last,
+        "growth": growth,
+        "slope": _slope(later),
+        "per_iteration": [v for _, v in points],
+    }
+
+
+def loop_summary(iterations: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """``loop.summary``: the five headline series over the iteration records.
+
+    Per series: ``per_iteration`` (the value of each iteration in order, None
+    where it was not measured), ``first`` and ``last`` (of the second iteration
+    on), ``growth`` (last over first, None when first is 0 or there is one
+    point) and ``slope`` (least squares per iteration, over the same points).
+    Secondary values stay in the iteration records."""
+    if not iterations:
+        return {}
+    return {
+        series: _series_summary([(int(rec["k"]), _dig(rec, path)) for rec in iterations])
+        for series, path in HEADLINE_PATHS.items()
+    }
+
+
+def headline_value(metric_id: str, iterations: Sequence[Mapping[str, Any]]) -> Any:
+    """The value of registry id *metric_id* for a run: its series' value at the
+    last iteration, None when there is none or it was not measured. Raises
+    ``KeyError`` for an id that is not a loop headline."""
+    path = HEADLINE_PATHS[HEADLINE_IDS[metric_id]]
+    return _dig(iterations[-1], path) if iterations else None

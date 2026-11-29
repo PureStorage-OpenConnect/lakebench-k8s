@@ -4,7 +4,9 @@ mode site treats it as a multi-cycle batch run until it has its own code."""
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
+import re
 import types
 
 import pytest
@@ -566,3 +568,560 @@ def test_scale_ratio_counts_the_slices_a_loop_run_loaded(mode, iterations, bronz
     )
     pb.compute_aggregates()
     assert pb.scale_ratio == pytest.approx(expected)
+
+
+# ---------------------------------------------------------------------------
+# Period close: investigate, reproduce, the system block and the four curves
+# ---------------------------------------------------------------------------
+
+GIB = 1024**3
+RUN = "run-20261101-000000-abc123"
+LOOP_EXCLUDED = "ML loop (<gold>/_ml_loop/)"
+
+
+def _spark_job(job_type, seconds, cpu=None, **extra):
+    return types.SimpleNamespace(
+        job_type=job_type,
+        success=True,
+        elapsed_seconds=seconds,
+        error_message=None,
+        cpu_seconds_requested=cpu,
+        executor_count=extra.get("executors", 2),
+        input_size_gb=extra.get("input_gb", 0.0),
+        output_size_gb=extra.get("output_gb", 0.0),
+    )
+
+
+def _storage_record(*, silver_gib=2.0, loop_bytes=5e9):
+    return {
+        "policy": "m2",
+        "engine": "trino",
+        "tables": [
+            {"table": "bronze.manifest", "layer": "bronze", "metadata_bytes": 100.0},
+            {"table": "silver.transactions", "layer": "silver", "metadata_bytes": 300.0},
+            {"table": "gold.alerts", "layer": "gold", "metadata_bytes": 600.0},
+            {"table": "gold.cases", "layer": "gold", "not_measured": "no location"},
+        ],
+        "layers": {
+            "bronze": {"physical_bytes": 1e6, "current_bytes": 1e6},
+            "silver": {"physical_bytes": silver_gib * GIB * 3, "current_bytes": silver_gib * GIB},
+            "gold": {"physical_bytes": 1e7, "current_bytes": 1e7},
+        },
+        "excluded": {LOOP_EXCLUDED: loop_bytes, "datagen markers (_corpus/)": 10.0},
+    }
+
+
+def _investigators_record(p50s=(1.5, 0.25, 4.0, 0.5), *, run=8):
+    names = ("IQ1_customer_360", "IQ2_case_history", "IQ3_counterparty_two_hop", "IQ4_aging_cases")
+    return {
+        "sessions_requested": 8,
+        "sessions_run": run,
+        "status": "pass",
+        "latency": {
+            n: {"p50_s": p, "p95_s": None if p is None else p * 2, "n": run, "failed": 0}
+            for n, p in zip(names, p50s, strict=True)
+        },
+    }
+
+
+def _sources(**over):
+    base = {
+        "datagen_seconds": 999.0,
+        "gates": {"status": "pass", "seconds": 0.5, "reason": None},
+        "periods": periods_for(2),
+        "window": {"start": "2026-11-01T00:00:00+00:00", "end": "2026-11-01T01:00:00+00:00"},
+        "investigators": _investigators_record(),
+        "maintenance": {"maintenance_s": 40.0, "outcomes": [{"kind": "expire", "succeeded": 20}]},
+        "storage": _storage_record(),
+        "table_health": {"silver_data_file_count": 16, "silver_snapshot_count": 3},
+        "reproduce": {"reproduce_s": 1.25, "rows": 31, "status": "pass"},
+        "platform": {"pods": [{"pod_name": "trino-0", "component": "trino-coordinator"}]},
+    }
+    base.update(over)
+    return base
+
+
+def _jobs():
+    return [
+        _spark_job("bronze-verify", 4.0, cpu=100.0, input_gb=2.0),
+        _spark_job("silver-build", 40.0, cpu=800.0, output_gb=1.0),
+        _spark_job("gold-finalize", 90.0, cpu=2000.0),
+        _spark_job("loop-tag", 7.0, cpu=50.0),
+    ]
+
+
+def _events(history_rows=2_000_000):
+    return [{"event": "tag", "k": 2, "table": "silver.transactions", "total_records": history_rows}]
+
+
+def _iteration(k=2, jobs=None, events=None, **over):
+    return LR.build_iteration(
+        k,
+        _jobs() if jobs is None else jobs,
+        _events() if events is None else events,
+        _sources(**over),
+    )
+
+
+def test_normalisation_leaves_out_datagen_the_measurement_stages_and_the_loop_prefix():
+    system = _iteration()["system"]
+    spark = system["spark"]
+    # Business Spark stages only: not datagen (999 s), not the gates (0.5 s).
+    assert spark["business_seconds"] == 4 + 40 + 90 + 7
+    assert spark["business_core_seconds"] == 100 + 800 + 2000 + 50
+    assert spark["measurement_seconds"] == 0.5
+    assert set(spark["by_stage"]) == {"bronze-verify", "silver-build", "gold-finalize", "tag"}
+    assert spark["by_stage"]["silver-build"] == {
+        "seconds": 40.0,
+        "cpu_seconds_requested": 800.0,
+        "executors": 2,
+        "input_gb": 0.0,
+        "output_gb": 1.0,
+        "load_class": "business",
+    }
+    norm = system["normalised"]
+    # Per million rows of the silver history at the iteration's tag.
+    assert norm["business_seconds_per_mrow"] == pytest.approx(141 / 2.0)
+    assert norm["business_core_seconds_per_mrow"] == pytest.approx(2950 / 2.0)
+    # The loop's own prefix is reported raw and is in no normaliser: the
+    # divisor is silver's current bytes alone.
+    storage = system["storage"]
+    assert storage["loop_storage_bytes"] == 5e9
+    assert storage["tags_live"] == 2
+    assert storage["label"] == "full-copy retention under rebuild-per-period"
+    assert storage["layers"]["silver"]["current_bytes"] == 2 * GIB
+
+
+def test_the_excluded_label_is_the_one_the_storage_measurement_writes():
+    from lakebench.metrics import storage_multiple as sm
+
+    assert sm._excluded_label("gold", "_ml_loop/runs/x/periods.json", "", "") == LOOP_EXCLUDED
+    assert LR.ML_LOOP_EXCLUDED == LOOP_EXCLUDED
+
+
+def test_metadata_and_maintenance_are_per_gib_of_silver_current_data():
+    norm = _iteration()["system"]["normalised"]
+    # (100 + 300 + 600) metadata bytes over the tables that report them.
+    assert norm["metadata_bytes_per_gb"] == pytest.approx(1000 / 2.0)
+    assert norm["maintenance_s_per_gb"] == pytest.approx(40.0 / 2.0)
+    assert _iteration()["system"]["maintenance"]["maintenance_s"] == 40.0
+
+
+def test_the_slowest_investigator_query_is_the_curve():
+    system = _iteration()["system"]
+    assert system["investigator_p50_s"] == 4.0
+    assert system["investigators"]["sessions_run"] == 8
+    # A query with no successful sample has no p50 and is not the maximum.
+    rec = _investigators_record((None, None, 2.0, None))
+    assert _iteration(investigators=rec)["system"]["investigator_p50_s"] == 2.0
+
+
+def test_a_source_that_returned_nothing_is_unknown_with_its_reason_and_the_iteration_passes():
+    bare = LR.build_iteration(2, _jobs(), _events(), {"periods": periods_for(2)})
+    assert (bare["status"], bare["reason"]) == ("pass", None)
+    system = bare["system"]
+    for name in (
+        "investigators",
+        "storage",
+        "table_health",
+        "maintenance",
+        "reproduce",
+        "platform",
+    ):
+        assert system[name]["status"] == "unknown", name
+        assert "not measured" in system[name]["reason"], name
+    # What cannot be computed is None, never a stand-in.
+    assert system["investigator_p50_s"] is None
+    assert system["normalised"]["metadata_bytes_per_gb"] is None
+    assert system["normalised"]["maintenance_s_per_gb"] is None
+    # A source that says why it has nothing keeps its own reason.
+    said = _iteration(
+        investigators={"unknown": "investigator sessions not requested"},
+        platform={"absent": "observability off"},
+        reproduce={"skipped": "no iteration old enough"},
+        storage={"not_measured": "measurement failed: OSError", "note": "n"},
+    )
+    system = said["system"]
+    assert system["investigators"] == {
+        "status": "unknown",
+        "reason": "investigator sessions not requested",
+    }
+    assert system["platform"] == {"absent": "observability off"}
+    assert system["reproduce"] == {"skipped": "no iteration old enough"}
+    assert system["storage"] == {"status": "unknown", "reason": "measurement failed: OSError"}
+    assert said["status"] == "pass"
+
+
+def test_a_reproduce_that_fails_sits_beside_a_passing_iteration():
+    rec = _iteration(reproduce={"reproduce_s": 0.4, "rows": 0, "status": "fail"})
+    assert rec["system"]["reproduce"]["status"] == "fail"
+    assert (rec["status"], rec["reason"]) == ("pass", None)
+
+
+def test_no_history_rows_leaves_the_per_million_rows_series_unmeasured():
+    rec = _iteration(events=[])
+    assert rec["history_rows"] is None
+    assert rec["system"]["normalised"]["business_seconds_per_mrow"] is None
+    assert rec["system"]["spark"]["business_seconds"] == 141.0
+
+
+def _series(values):
+    """Iterations whose five headline series are *values*[name] by iteration."""
+    out = []
+    for i in range(len(next(iter(values.values())))):
+        out.append(
+            {
+                "k": i + 1,
+                "system": {
+                    "spark": {"business_seconds": values["business_seconds"][i]},
+                    "normalised": {
+                        "business_seconds_per_mrow": values["business_seconds_per_mrow"][i],
+                        "maintenance_s_per_gb": values["maintenance_s_per_gb"][i],
+                        "metadata_bytes_per_gb": values["metadata_bytes_per_gb"][i],
+                    },
+                    "investigator_p50_s": values["investigator_p50_s"][i],
+                },
+            }
+        )
+    return out
+
+
+FLAT = [1.0, 1.0, 1.0, 1.0]
+
+
+def test_the_summary_slope_and_growth_leave_out_the_first_iteration():
+    # Iteration 1 carries the starting history: 100 against 10, 12, 14, 16.
+    rising = [100.0, 10.0, 12.0, 14.0, 16.0]
+    summary = LR.loop_summary(
+        _series(
+            {
+                "business_seconds_per_mrow": rising,
+                "business_seconds": [v * 2 for v in rising],
+                "investigator_p50_s": [1.0] * 5,
+                "maintenance_s_per_gb": [3.0] * 5,
+                "metadata_bytes_per_gb": [5.0, 6.0, 7.0, 8.0, 9.0],
+            }
+        )
+    )
+    s = summary["business_seconds_per_mrow"]
+    assert s["per_iteration"] == rising
+    assert (s["first"], s["last"]) == (10.0, 16.0)
+    assert s["slope"] == pytest.approx(2.0)
+    assert s["growth"] == pytest.approx(1.6)
+    assert summary["business_seconds"]["slope"] == pytest.approx(4.0)
+    assert summary["metadata_bytes_per_gb"]["slope"] == pytest.approx(1.0)
+    assert summary["investigator_p50_s"]["slope"] == pytest.approx(0.0)
+    assert summary["investigator_p50_s"]["growth"] == pytest.approx(1.0)
+
+
+def test_growth_is_null_when_the_first_value_is_zero_and_unknowns_are_skipped():
+    values = {
+        "business_seconds_per_mrow": [9.0, 0.0, 2.0, 4.0],
+        "business_seconds": [1.0, None, 2.0, 3.0],
+        "investigator_p50_s": [None] * 4,
+        "maintenance_s_per_gb": FLAT,
+        "metadata_bytes_per_gb": FLAT,
+    }
+    summary = LR.loop_summary(_series(values))
+    zero = summary["business_seconds_per_mrow"]
+    assert zero["growth"] is None and zero["slope"] == pytest.approx(2.0)
+    assert zero["first"] == 0.0 and zero["last"] == 4.0
+    gap = summary["business_seconds"]
+    assert gap["per_iteration"] == [1.0, None, 2.0, 3.0]
+    assert (gap["first"], gap["last"], gap["growth"]) == (2.0, 3.0, 1.5)
+    none = summary["investigator_p50_s"]
+    assert (none["first"], none["last"], none["growth"], none["slope"]) == (None,) * 4
+    assert none["per_iteration"] == [None] * 4
+
+
+def test_the_summary_holds_the_five_headline_series_and_no_secondary_value():
+    iterations = [_iteration(k=k) for k in (1, 2, 3)]
+    summary = LR.loop_summary(iterations)
+    assert set(summary) == {
+        "business_seconds_per_mrow",
+        "business_seconds",
+        "investigator_p50_s",
+        "maintenance_s_per_gb",
+        "metadata_bytes_per_gb",
+    }
+    for series in summary.values():
+        assert set(series) == {"first", "last", "growth", "slope", "per_iteration"}
+    # The secondary values are in the record, not in the summary.
+    record = iterations[0]["system"]
+    assert "business_core_seconds_per_mrow" in record["normalised"]
+    assert "reproduce" in record and "table_health" in record
+    assert "business_core_seconds_per_mrow" not in json.dumps(summary)
+    assert "reproduce" not in json.dumps(summary)
+    assert LR.loop_summary([]) == {}
+
+
+def test_the_five_registry_ids_resolve_to_the_last_iterations_value():
+    from lakebench.metrics import metric_registry as reg
+
+    iterations = [
+        _iteration(k=1, maintenance={"maintenance_s": 10.0, "outcomes": []}),
+        _iteration(k=2, maintenance={"maintenance_s": 20.0, "outcomes": []}),
+        _iteration(
+            k=3,
+            maintenance={"maintenance_s": 60.0, "outcomes": []},
+            investigators=_investigators_record((9.0, 1.0, 1.0, 1.0)),
+        ),
+    ]
+    expected = {
+        "loop_business_seconds_per_mrow": 141 / 2.0,
+        "loop_business_seconds": 141.0,
+        "loop_investigator_p50_seconds": 9.0,
+        "loop_maintenance_seconds_per_gb": 30.0,
+        "loop_metadata_bytes_per_gb": 500.0,
+    }
+    assert set(LR.HEADLINE_IDS) == set(expected)
+    for metric_id, value in expected.items():
+        meta = reg.lookup(metric_id, "loop")
+        assert meta is not None and meta.modes == frozenset({"loop"}), metric_id
+        assert (meta.direction, meta.band) == ("lower", "performance"), metric_id
+        assert LR.headline_value(metric_id, iterations) == pytest.approx(value), metric_id
+    assert LR.headline_value("loop_business_seconds", []) is None
+    with pytest.raises(KeyError):
+        LR.headline_value("composite_qph", iterations)
+
+
+# --- the loop table ------------------------------------------------------------
+
+
+def _cycle(k, history=2_000_000, **over):
+    from lakebench.metrics.collector import JobMetrics
+
+    gold = JobMetrics(
+        job_name="lakebench-gold-finalize",
+        job_type="gold-finalize",
+        start_time=utc_now(),
+        end_time=utc_now(),
+        elapsed_seconds=90.0,
+        success=True,
+        alerts_by_rule={"W1": 1000, "W2": 234},
+        tm_ops={"funnel": {"escalated": 77}, "alerts_by_disposition": {"pending_l1": 12}},
+    )
+    return CycleMetrics(
+        cycle_index=k - 1, jobs=[gold], loop=_iteration(k=k, events=_events(history), **over)
+    )
+
+
+def test_the_loop_table_prints_the_headline_columns_then_the_business_ones():
+    from lakebench.cli import _loop as loop_cli
+
+    cycles = [
+        _cycle(1, history=1_300_000),
+        _cycle(2, maintenance={"unknown": "no maintenance engine pod was found"}),
+    ]
+    assert loop_cli.loop_table_lines(cycles) == [
+        "iter  month    rows M  s/Mrow  biz s  inv p50  maint s/GB   meta/GB | alerts  ML  escal  pending  model",
+        "   1  2022-04     1.3   108.5    141     4.00       20.00     500 B |   1234   -     77       12      -",
+        "   2  2022-05     2.0    70.5    141     4.00           -     500 B |   1234   -     77       12      -",
+    ]
+
+
+def test_a_loop_table_row_with_nothing_measured_prints_dashes():
+    from lakebench.cli import _loop as loop_cli
+
+    bare = CycleMetrics(
+        cycle_index=0, loop=LR.build_iteration(1, [], [], {"periods": periods_for(1)})
+    )
+    [_, row] = loop_cli.loop_table_lines([bare])
+    cells = row.replace("|", " ").split()
+    assert cells == ["1", "2022-04", "-", "-", "-", "-", "-", "-", "-", "-", "-", "-", "-"]
+
+
+# --- investigate and reproduce -------------------------------------------------
+
+
+def _sessions_loop(sessions=8):
+    return _loop(
+        architecture={
+            "benchmark": {"investigator_sessions": sessions},
+            **_pipeline()["architecture"],
+        }
+    )
+
+
+def test_investigate_calls_run_sessions_with_the_count_and_keeps_its_record(monkeypatch):
+    from datetime import datetime
+
+    from lakebench.benchmark import investigator_sessions as ins
+    from lakebench.cli import _loop as loop_cli
+
+    seen: dict = {}
+
+    class Runner:
+        def __init__(self, cfg, tm_run_id=None):
+            seen["tm_run_id"] = tm_run_id
+
+    record = _investigators_record()
+
+    def run_sessions(runner, requested, baseline, *, now, remaining_s):
+        seen.update(runner=runner, requested=requested, baseline=baseline, remaining_s=remaining_s)
+        seen["now"] = now()
+        return record
+
+    monkeypatch.setattr("lakebench.benchmark.BenchmarkRunner", Runner)
+    monkeypatch.setattr(ins, "run_sessions", run_sessions)
+    assert loop_cli.investigate(_sessions_loop(8), RUN) is record
+    # The count is the config's; the base run id lets the queries see every
+    # iteration's cases; there is no baseline round; the window gives each of
+    # the four queries its full timeout.
+    assert (seen["requested"], seen["baseline"], seen["tm_run_id"]) == (8, {}, RUN)
+    assert isinstance(seen["runner"], Runner)
+    assert seen["remaining_s"] == 4 * (ins.MAX_QUERY_TIMEOUT_S + ins.CLEANUP_MARGIN_S)
+    assert isinstance(seen["now"], datetime)
+
+
+def test_investigate_is_skipped_with_its_reason_when_sessions_are_not_requested(monkeypatch):
+    from lakebench.benchmark import investigator_sessions as ins
+    from lakebench.cli import _loop as loop_cli
+
+    def boom(*args, **kwargs):
+        raise AssertionError("no sessions are requested")
+
+    monkeypatch.setattr(ins, "run_sessions", boom)
+    monkeypatch.setattr("lakebench.benchmark.BenchmarkRunner", boom)
+    got = loop_cli.investigate(_loop(), RUN)
+    assert got == {"unknown": "investigator sessions not requested"}
+    # Unknown in the record, and the iteration does not fail on it.
+    system = LR.build_iteration(2, [], [], {"investigators": got})["system"]
+    assert system["investigators"] == {
+        "status": "unknown",
+        "reason": "investigator sessions not requested",
+    }
+
+
+def test_investigate_that_raises_is_unknown_not_a_failure(monkeypatch):
+    from lakebench.benchmark import investigator_sessions as ins
+    from lakebench.cli import _loop as loop_cli
+
+    def run_sessions(*args, **kwargs):
+        raise RuntimeError("engine gone")
+
+    monkeypatch.setattr("lakebench.benchmark.BenchmarkRunner", lambda cfg, tm_run_id=None: None)
+    monkeypatch.setattr(ins, "run_sessions", run_sessions)
+    got = loop_cli.investigate(_sessions_loop(), RUN)
+    assert got == {"unknown": "investigator sessions failed: engine gone"}
+
+
+class _Engine:
+    """A fake ``run_tsv``: the reproduce statement answers with the payments it
+    read at the tag it names (``rows``, by tag), or raises for a tag in *gone*."""
+
+    def __init__(self, rows=None, gone=()):
+        self.rows = rows or {}
+        self.gone = set(gone)
+        self.sql: list[str] = []
+
+    def run_tsv(self, sql, timeout):
+        self.sql.append(sql)
+        tags = set(re.findall(r"FOR VERSION AS OF '(\w+)'", sql))
+        assert len(tags) == 1, "alerts and payments are read at one tag"
+        tag = tags.pop()
+        if tag in self.gone:
+            raise RuntimeError(f"Tag {tag} does not exist")
+        return [[str(self.rows.get(tag, 31))]]
+
+
+def _tag(k, run=RUN):
+    from lakebench.spark.scripts.loop_common import tag_prefix
+
+    return f"{tag_prefix(run)}{k}"
+
+
+@pytest.mark.parametrize(("k", "tag_of"), [(3, 1), (4, 2), (12, 10)])
+def test_reproduce_reads_the_alerts_and_their_payments_at_the_tag_two_iterations_back(k, tag_of):
+    from lakebench.cli import _loop as loop_cli
+
+    cfg = _loop()
+    engine = _Engine()
+    got = loop_cli.reproduce(cfg, RUN, k, engine.run_tsv, "lakehouse")
+    [sql] = engine.sql
+    assert loop_cli.REPRODUCE_LAG == 2
+    # Both tables are read FOR VERSION AS OF the tag of iteration k - 2, and
+    # no other tag.
+    assert re.findall(r"FOR VERSION AS OF '(\w+)'", sql) == [_tag(tag_of)] * 2
+    assert f"lakehouse.{cfg.architecture.tables.gold_alerts} FOR VERSION AS OF" in sql
+    assert f"lakehouse.{cfg.architecture.tables.silver} FOR VERSION AS OF" in sql
+    # Twenty alerts, chosen by a hash of the seed and the alert's own values:
+    # never alert_id, a uuid that changes from run to run.
+    assert re.search(r"LIMIT 20\b", sql)
+    assert re.search(r"ORDER BY xxhash64\(.*'7'.*rule_id.*entity_id.*alert_ts", sql, re.S)
+    assert "ORDER BY alert_id" not in sql and "alert_id" not in sql
+    assert got["status"] == "pass" and got["rows"] == 31 and got["reproduce_s"] >= 0
+
+
+@pytest.mark.parametrize("k", [1, 2])
+def test_reproduce_is_skipped_before_an_iteration_is_old_enough(k):
+    from lakebench.cli import _loop as loop_cli
+
+    engine = _Engine()
+    got = loop_cli.reproduce(_loop(), RUN, k, engine.run_tsv, "lakehouse")
+    assert got == {"skipped": "no iteration old enough"}
+    assert engine.sql == []
+
+
+@pytest.mark.parametrize(
+    ("engine", "reason"),
+    [
+        pytest.param(_Engine(rows={_tag(1): 0}), "no payments", id="zero-rows"),
+        pytest.param(_Engine(gone={_tag(1)}), "does not exist", id="tag-gone"),
+    ],
+)
+def test_a_reproduce_that_reads_nothing_is_fail_with_a_reason_never_a_raise(engine, reason):
+    from lakebench.cli import _loop as loop_cli
+
+    got = loop_cli.reproduce(_loop(), RUN, 3, engine.run_tsv, "lakehouse")
+    assert got["status"] == "fail" and reason in got["reason"]
+    assert got["rows"] == 0
+    # Beside the verdict: the iteration that holds it still passes.
+    rec = _iteration(reproduce=got)
+    assert (rec["status"], rec["system"]["reproduce"]["status"]) == ("pass", "fail")
+
+
+@pytest.mark.parametrize(
+    ("last", "run"),
+    [
+        pytest.param(_investigators_record(run=5), 5, id="last-iteration-ran-five"),
+        pytest.param({"unknown": "investigator sessions not requested"}, 0, id="none-ran"),
+        pytest.param(None, 0, id="not-recorded"),
+    ],
+)
+def test_a_loop_runs_investigator_identity_is_the_last_iterations_session_count(last, run):
+    from lakebench.metrics import comparability as cmp
+    from lakebench.metrics.experiment import _investigators
+
+    metrics = types.SimpleNamespace(
+        cycles=[
+            CycleMetrics(
+                cycle_index=0, loop=_iteration(k=1, investigators=_investigators_record())
+            ),
+            CycleMetrics(cycle_index=1, loop=_iteration(k=2, investigators=last)),
+        ],
+        continuous=None,
+    )
+    block = _investigators(metrics, {"investigator_sessions": 8}, "loop")
+    assert block == {"requested": 8, "run": run}
+    # The identity key reads it: a loop whose sessions did not run is not
+    # like-for-like with one whose sessions did.
+    assert cmp.optional_keys({"investigators": block})["investigator sessions"] == run
+    assert _investigators(metrics, {}, "loop") is None
+    # A loop that recorded no iteration ran no sessions.
+    empty = types.SimpleNamespace(cycles=[], continuous=None)
+    assert _investigators(empty, {"investigator_sessions": 8}, "loop") == {"requested": 8, "run": 0}
+
+
+def test_the_loop_table_is_printed_as_plain_lines_and_nothing_for_a_run_without_iterations():
+    from lakebench.cli import _loop as loop_cli
+
+    printed: list[tuple[str, dict]] = []
+    console = types.SimpleNamespace(print=lambda text="", **kw: printed.append((text, kw)))
+    loop_cli.print_loop_table(console, types.SimpleNamespace(cycles=[]))
+    assert printed == []
+    loop_cli.print_loop_table(console, types.SimpleNamespace(cycles=[_cycle(1)]))
+    table = [(t, kw) for t, kw in printed if kw]
+    # No markup (a bracket in a cell is text) and no wrapping at the terminal width.
+    assert [t for t, _ in table] == loop_cli.loop_table_lines([_cycle(1)])
+    assert all(kw == {"markup": False, "highlight": False, "soft_wrap": True} for _, kw in table)
