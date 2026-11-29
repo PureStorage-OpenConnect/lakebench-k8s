@@ -180,12 +180,15 @@ def loop_learning(ctx: LoopContext, k: int) -> str | None:
     """The gates of iteration *k*, after its stages: the AML batch gate over
     its own gold-finalize job (crashed rules, zero alerts) and the TM verdict
     over every gold-finalize job so far. The scoring is a stand-in carrying the
-    job's own alert count, because planted scoring runs once at the end."""
+    job's own alert count, because planted scoring runs once at the end. A job
+    with per-rule counts that sum to zero fails; a job whose log gave no counts
+    only warns that detection could not be confirmed, as a batch run does."""
     gold_jobs = _gold_jobs(ctx)
     if len(gold_jobs) < k:
         return f"gold-finalize left no job record for iteration {k}"
     this = gold_jobs[k - 1]
-    alerts = sum((getattr(this, "alerts_by_rule", None) or {}).values())
+    by_rule = getattr(this, "alerts_by_rule", None) or {}
+    alerts = sum(by_rule.values()) if by_rule else None
     problems, warnings = _aml_batch_gate_problems(
         [this], scoring={"status": "scored", "total_alerts": alerts}
     )

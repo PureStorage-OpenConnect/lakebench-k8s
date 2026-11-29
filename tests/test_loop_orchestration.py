@@ -792,3 +792,26 @@ def test_a_stage_that_fails_inside_an_iteration_fails_the_loop_with_the_stage(wo
     assert failed["iteration"] == 2
     assert "silver-build" in failed["reason"]
     assert "driver exited with code 1" in failed["reason"]
+
+
+@pytest.mark.parametrize(
+    ("alerts", "fails", "warns"),
+    [
+        pytest.param({"W1_structuring": 4, "W2_rapid_movement": 1}, False, False, id="counts"),
+        pytest.param({"W1_structuring": 0}, True, False, id="counts-sum-to-zero"),
+        pytest.param({}, False, True, id="counts-missing"),
+    ],
+)
+def test_the_alert_count_gate_fails_a_real_zero_and_only_warns_when_counts_are_missing(
+    world, monkeypatch, alerts, fails, warns
+):
+    warnings: list[str] = []
+    monkeypatch.setattr(_loop, "print_warning", warnings.append)
+    ctx = _ctx(world)
+    ctx.collector.current_run.jobs.append(_gold(1, alerts=alerts))
+    reason = _loop.loop_learning(ctx, 1)
+    if fails:
+        assert reason is not None and "zero alerts" in reason
+    else:
+        assert reason is None
+    assert any("Could not confirm that detection produced alerts" in w for w in warnings) is warns
