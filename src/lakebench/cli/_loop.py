@@ -1,0 +1,344 @@
+"""The loop pipeline mode's hooks for ``lakebench run``.
+
+A loop run is the multi-cycle batch pipeline over a corpus that grows by one
+slice of sixty each iteration: iteration 1 deploys slices 0 to 15 (the
+starting history), iteration k after it slice 14 + k. ``cli/_run.py`` keeps
+its cycle loop as it is and calls these hooks from guarded branches; each
+returns None on success or the reason the iteration failed. The record is
+written whatever happens, and carries the loop's own verdict under ``loop``.
+
+The benchmark and the planted-answer scoring run once, after the last
+iteration, from :func:`loop_finish`: the batch run's post-cycle block does not
+run for a loop.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from lakebench._clock import utc_now
+from lakebench.cli._aml_post import _not_scored_record
+from lakebench.cli._aml_post import score_financial_via_queries as _score_financial_via_queries
+from lakebench.cli._cluster_ops import DATAGEN_JOB
+from lakebench.cli._helpers import (
+    _journal_safe,
+    print_error,
+    print_info,
+    print_success,
+    print_warning,
+)
+from lakebench.cli._run import (
+    _SCORING_INCOMPLETE,
+    _aml_batch_gate_problems,
+    _aml_tm_verdict,
+    _bench_progress,
+    _benchmark_gate_problems,
+    _cycle_series_after,
+    _record_series_cycle,
+    _report_tm_verdict,
+    bench_query_timeout,
+)
+from lakebench.exit_codes import ExitCode
+from lakebench.journal import EventType
+from lakebench.metrics.collector import CycleMetrics
+
+#: Every loop run asks datagen for sixty slices, so one slice is about one
+#: month of the corpus's sixty.
+LOOP_SLICES = 60
+
+#: Slices 0 to 15 are the starting history: the fourteen months the features
+#: need before the first scorable month, and one more so that month is whole.
+HISTORY_SLICES = 16
+
+
+def slices_for(k: int) -> list[int]:
+    """The slices iteration *k* (1-based) deploys."""
+    return list(range(HISTORY_SLICES)) if k == 1 else [HISTORY_SLICES - 2 + k]
+
+
+@dataclass
+class LoopContext:
+    """What the hooks of one loop run share; built once by ``_run_once``."""
+
+    cfg: Any
+    k8s: Any
+    job_manager: Any
+    monitor: Any
+    collector: Any
+    metrics_storage: Any
+    journal: Any
+    console: Any
+    interrupt: Any
+    run_id: str
+    timeout: int
+    #: What the bronze gate allowed: every slice's deployer takes it.
+    stale_allowed: bool
+    stale_record: dict[str, Any] | None
+    #: ``set_inflight(job_type, state)`` tells the run's interrupt handler
+    #: which application is running, or none when ``job_type`` is None.
+    set_inflight: Callable[[str | None, Any], None]
+    #: The datagen half of the iteration's cycle record, set by
+    #: :func:`loop_datagen`.
+    datagen: CycleMetrics | None = None
+    #: ``{"iteration", "reason"}`` once an iteration has failed.
+    failed_iteration: dict[str, Any] | None = None
+    #: The exit code a failed hook ends the run with.
+    exit_code: int = ExitCode.FAILED
+    #: Set when the TM layer ran, so the benchmark's investigator queries read
+    #: its tables, as in a batch run.
+    tm_ran: bool = False
+    #: Set by :func:`loop_finish` when the last iteration, the benchmark and
+    #: the scoring all passed.
+    finished: bool = False
+    benchmark_qph: float | None = None
+    #: The iteration whose datagen began last: the one a failed stage belongs to.
+    iteration: int = 0
+
+
+def loop_datagen(ctx: LoopContext, k: int) -> str | None:
+    """Deploy iteration *k*'s slices, one datagen Job each, and record each in
+    the corpus series marker. Sets ``ctx.datagen`` to the iteration's cycle
+    record: one slice's own window, or for iteration 1 the sixteen slices'
+    (first start, last end, the waits summed, the earliest and latest event
+    time). Returns the reason a slice failed, else None."""
+    from lakebench.cli._exit import refused_result_code
+    from lakebench.deploy import DatagenDeployer, DeploymentEngine, DeploymentStatus
+
+    ctx.datagen = None
+    ctx.iteration = k
+    slices = slices_for(k)
+    starts: list[str] = []
+    ends: list[str] = []
+    elapsed = 0.0
+    began = ""
+    finished = ""
+    for index in slices:
+        try:
+            deployer = DatagenDeployer(
+                DeploymentEngine(ctx.cfg),
+                allow_stale_bronze=ctx.stale_allowed,
+                stale_record=ctx.stale_record,
+            )
+            ctx.interrupt.creating("Job", DATAGEN_JOB)
+            if not began:
+                # Time to value leaves datagen out, from the first slice's start.
+                began = utc_now().isoformat()
+            result = deployer.deploy_cycle(index, LOOP_SLICES)
+            if result.status != DeploymentStatus.SUCCESS:
+                ctx.interrupt.not_created("Job", DATAGEN_JOB)
+                # A refusal (stale bronze, live datagen pods) exits 3.
+                ctx.exit_code = refused_result_code([result]) or ExitCode.FAILED
+                return f"datagen slice {index} failed: {result.message}"
+            ctx.interrupt.datagen_created()
+            if index == 0:
+                # The deployer wrote the series marker unfinished.
+                _cycle_series_after(ctx.collector.current_run, ctx.cfg, "begun")
+            start = result.details.get("timestamp_start", "")
+            end = result.details.get("timestamp_end", "")
+            print_info(f"Datagen slice {index + 1}/{LOOP_SLICES}: {start} to {end}")
+            if start:
+                starts.append(start)
+            if end:
+                ends.append(end)
+
+            waited = time.time()
+            wait = deployer.wait_for_completion(timeout_seconds=ctx.timeout)
+            elapsed += time.time() - waited
+            if wait.status != DeploymentStatus.SUCCESS:
+                return f"datagen slice {index} did not complete: {wait.message}"
+            ctx.interrupt.finished("Job", DATAGEN_JOB)
+            mark = _record_series_cycle(ctx.cfg, index, LOOP_SLICES, ctx.run_id)
+            # After the marker write, which is datagen's work too.
+            finished = utc_now().isoformat()
+            _cycle_series_after(ctx.collector.current_run, ctx.cfg, mark)
+            if mark == "conflict":
+                ctx.exit_code = ExitCode.REFUSED
+                return "the corpus series marker was replaced by another generate"
+        except Exception as e:  # noqa: BLE001 -- the iteration's reason
+            return f"datagen slice {index} failed: {e}"
+    ctx.datagen = CycleMetrics(
+        cycle_index=k - 1,
+        timestamp_start=min(starts) if starts else "",
+        timestamp_end=max(ends) if ends else "",
+        datagen_elapsed_seconds=elapsed,
+        datagen_start=began,
+        datagen_end=finished,
+    )
+    return None
+
+
+def _gold_jobs(ctx: LoopContext) -> list[Any]:
+    run = ctx.collector.current_run
+    jobs = run.jobs if run is not None else []
+    return [jm for jm in jobs if getattr(jm, "job_type", "") == "gold-finalize"]
+
+
+def loop_learning(ctx: LoopContext, k: int) -> str | None:
+    """The gates of iteration *k*, after its stages: the AML batch gate over
+    its own gold-finalize job (crashed rules, zero alerts) and the TM verdict
+    over every gold-finalize job so far. The scoring is a stand-in carrying the
+    job's own alert count, because planted scoring runs once at the end."""
+    gold_jobs = _gold_jobs(ctx)
+    if len(gold_jobs) < k:
+        return f"gold-finalize left no job record for iteration {k}"
+    this = gold_jobs[k - 1]
+    alerts = sum((getattr(this, "alerts_by_rule", None) or {}).values())
+    problems, warnings = _aml_batch_gate_problems(
+        [this], scoring={"status": "scored", "total_alerts": alerts}
+    )
+    for w in warnings:
+        print_warning(w)
+    for p in problems:
+        print_error(p)
+    tm = _aml_tm_verdict(gold_jobs[:k], enabled=ctx.cfg.architecture.workload.tm_operations.enabled)
+    ctx.collector.current_run.tm_operations = tm
+    if tm.get("status") in ("pass", "fail"):
+        ctx.tm_ran = True
+    if _report_tm_verdict(tm, "AML gate"):
+        problems.extend(tm.get("problems") or [str(tm.get("reason"))])
+    return "; ".join(problems) or None
+
+
+def loop_finish(ctx: LoopContext) -> str | None:
+    """After the last passing iteration: the benchmark once, then planted
+    scoring, then the batch gate with the real scoring result. Returns the
+    reasons that failed the run, else None."""
+    from lakebench.benchmark import BenchmarkRunner
+    from lakebench.metrics import BenchmarkMetrics
+
+    cfg = ctx.cfg
+    run = ctx.collector.current_run
+    reasons: list[str] = []
+
+    print_info("Running the query benchmark (hot cache, power)...")
+    _journal_safe(
+        ctx.journal.record,
+        EventType.BENCHMARK_START,
+        message="Benchmark started",
+        details={"mode": "power", "cache": "hot"},
+    )
+    recorded = False
+    try:
+        runner = BenchmarkRunner(cfg, tm_run_id=ctx.run_id if ctx.tm_ran else None)
+        # AML analytical queries exceed the default limit at scale; a timeout
+        # would read as a failed query.
+        query_timeout = bench_query_timeout(cfg)
+        run.benchmark_query_timeout_seconds = query_timeout
+        result = runner.run_power(
+            cache="hot",
+            iterations=cfg.architecture.benchmark.iterations,
+            progress_callback=_bench_progress,
+            query_timeout=query_timeout,
+        )
+        ctx.console.print(f"\n  Total: {result.total_seconds:.2f}s")
+        ctx.console.print(f"  [bold]QpH:   {result.qph:.1f}[/bold]")
+        ctx.benchmark_qph = result.qph
+        ctx.collector.record_benchmark(
+            BenchmarkMetrics(
+                mode=result.mode,
+                cache=result.cache,
+                scale=result.scale,
+                qph=result.qph,
+                total_seconds=result.total_seconds,
+                queries=[q.to_dict() for q in result.queries],
+                iterations=result.iterations,
+                engine=result.engine,
+            )
+        )
+        for p in _benchmark_gate_problems(cfg, result.queries):
+            print_error(p)
+            reasons.append(p)
+        recorded = True
+        _journal_safe(
+            ctx.journal.record,
+            EventType.BENCHMARK_COMPLETE,
+            message=f"Benchmark complete: QpH={result.qph:.1f}",
+            success=True,
+            details={
+                "qph": round(result.qph, 1),
+                "total_seconds": round(result.total_seconds, 2),
+                "queries_passed": sum(1 for q in result.queries if q.success),
+                "queries_total": len(result.queries),
+            },
+        )
+    except Exception as e:  # noqa: BLE001 -- recorded, fails the run
+        if not recorded:
+            error = f"{type(e).__name__}: {e}"
+            run.benchmark = None
+            run.benchmark_error = error
+            ctx.benchmark_qph = None
+            print_error(f"Benchmark did not complete ({error}); QpH not recorded")
+            reasons.append(f"Benchmark did not complete ({error}); no QpH")
+            _journal_safe(
+                ctx.journal.record,
+                EventType.BENCHMARK_COMPLETE,
+                message=f"Benchmark did not complete: {error}",
+                success=False,
+                details={"error": error, "qph": None},
+            )
+        else:
+            print_warning(f"Benchmark post-processing failed: {e}")
+
+    # Planted-answer scoring, once, as a batch run scores after its pipeline.
+    scoring = _score_financial_via_queries(cfg, ctx.run_id, covered=None, timeout=ctx.timeout)
+    if scoring is None:
+        # Recorded, so the verdict says the run's AML result is missing.
+        scoring = _not_scored_record(_SCORING_INCOMPLETE, None)
+    run.financial_scoring = scoring
+    problems, warnings = _aml_batch_gate_problems(_gold_jobs(ctx), scoring)
+    for w in warnings:
+        print_warning(w)
+    for p in problems:
+        print_error(p)
+    reasons.extend(problems)
+
+    if reasons:
+        return "; ".join(reasons)
+    ctx.finished = True
+    print_success("Loop complete: every iteration passed")
+    return None
+
+
+def loop_failed(ctx: LoopContext, k: int, reason: str) -> int:
+    """Record that iteration *k* failed with *reason*: the loop block names it
+    and the run's failure reasons carry it, so the verdict does too. Returns
+    the exit code the run ends with."""
+    ctx.failed_iteration = {"iteration": k, "reason": reason}
+    run = ctx.collector.current_run
+    if run is not None:
+        message = f"Loop iteration {k} failed: {reason}"
+        if message not in run.failure_reasons:
+            run.failure_reasons.append(message)
+    print_error(f"Loop iteration {k} failed: {reason}")
+    return ctx.exit_code
+
+
+def loop_end(ctx: LoopContext, *, interrupted: Any = None) -> None:
+    """From the run's finally: write the record's ``loop`` block. ``pass``
+    when every iteration, the benchmark and the scoring passed, ``fail`` when an
+    iteration failed, and ``unknown`` when the run ended before either (an
+    interrupt, a crash)."""
+    run = ctx.collector.current_run
+    if run is None:
+        return
+    if ctx.failed_iteration is None and ctx.iteration and not ctx.finished and interrupted is None:
+        # A stage that failed ended the run without a hook: its job record
+        # holds the reason.
+        failed = [j for j in run.jobs if not getattr(j, "success", True)]
+        if failed:
+            job = failed[-1]
+            detail = getattr(job, "error_message", None) or "the job failed"
+            ctx.failed_iteration = {
+                "iteration": ctx.iteration,
+                "reason": f"{job.job_type} failed: {detail}",
+            }
+    if ctx.failed_iteration is not None:
+        status = "fail"
+    elif ctx.finished and interrupted is None:
+        status = "pass"
+    else:
+        status = "unknown"
+    run.loop = {"status": status, "failed_iteration": ctx.failed_iteration}

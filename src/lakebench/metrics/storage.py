@@ -657,6 +657,7 @@ class MetricsStorage:
             parent_run_id=data.get("parent_run_id"),
             stage_only=data.get("stage_only"),
             cycle_series=data.get("cycle_series"),
+            loop=data.get("loop"),
             # Kept as written. A record from before the block has none, and its
             # snapshot has no experiment inputs, so it never gets one.
             experiment=data.get("experiment"),

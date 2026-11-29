@@ -586,6 +586,11 @@ class PipelineMetrics:
     # run end (metrics/storage_multiple.py). None when not measured.
     storage_multiple: dict[str, Any] | None = None
 
+    # A loop run's own verdict: {status: pass | fail | unknown,
+    # failed_iteration: {iteration, reason} | None}. None for a run of any
+    # other mode.
+    loop: dict[str, Any] | None = None
+
     def experiment_block(self) -> dict[str, Any] | None:
         """The experiment block: the stored one whenever the record has one,
         whatever its schema, and otherwise built from the snapshot's
@@ -653,6 +658,8 @@ class PipelineMetrics:
             d["storage_multiple"] = self.storage_multiple
         if self.cycle_series is not None:
             d["cycle_series"] = self.cycle_series
+        if self.loop is not None:
+            d["loop"] = self.loop
         experiment = self.experiment_block()
         if experiment is not None:
             d["experiment"] = experiment

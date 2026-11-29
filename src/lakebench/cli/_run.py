@@ -1588,6 +1588,14 @@ def _cycle_series_record(cfg, *, marker: str, reused: bool) -> dict[str, Any]:
     from lakebench.config.c360_run import config_windows
 
     windows = config_windows(cfg)
+    if cfg.architecture.pipeline.mode == "loop":
+        # A loop run's corpus is always its sixty slices, whatever its
+        # iteration count.
+        from lakebench.cli._loop import LOOP_SLICES
+        from lakebench.config.c360_run import cycle_windows
+
+        dg = cfg.architecture.workload.datagen
+        windows = cycle_windows(LOOP_SLICES, dg.timestamp_start, dg.timestamp_end)
     return {
         "marker": marker,
         "reused": reused,
@@ -2386,6 +2394,9 @@ def _run_once(
     _interrupted: dict | None = None
     # Set once the run has a cluster client; the storage multiple needs it.
     k8s = None
+    if _run_mode == "loop":
+        # The loop hooks' shared context, built before the cycle loop.
+        _loop_ctx: Any = None
 
     try:
         # Check Spark operator
@@ -2703,6 +2714,46 @@ def _run_once(
 
         _cycle_windows = config_windows(cfg)
 
+        if _run_mode == "loop":
+            from lakebench.cli._loop import (
+                LoopContext,
+                loop_datagen,
+                loop_end,
+                loop_failed,
+                loop_finish,
+                loop_learning,
+            )
+
+            def _set_inflight(job_type, state):
+                # What the interrupt handler reads: the running application
+                # (None clears it) and the stage it belongs to.
+                nonlocal _inflight, _inflight_state, _stage
+                if job_type is None:
+                    _inflight = None
+                    _inflight_state = None
+                    return
+                if _inflight is None or _inflight[0] != job_type:
+                    _inflight = (job_type, utc_now())
+                _inflight_state = state
+                _stage = f"loop:{job_type}"
+
+            _loop_ctx = LoopContext(
+                cfg=cfg,
+                k8s=k8s,
+                job_manager=job_manager,
+                monitor=monitor,
+                collector=collector,
+                metrics_storage=metrics_storage,
+                journal=j,
+                console=console,
+                interrupt=_interrupt,
+                run_id=run_id,
+                timeout=timeout,
+                stale_allowed=_cycle_stale_allowed,
+                stale_record=_cycle_stale_record,
+                set_inflight=_set_inflight,
+            )
+
         for cycle_idx in range(total_cycles):
             _cycle_jobs: list[JobMetrics] = []
             _cycle_ts_start = ""
@@ -2725,6 +2776,18 @@ def _run_once(
                 print_info(
                     f"Datagen skipped (reusing the corpus): {_cycle_ts_start} to {_cycle_ts_end}"
                 )
+            elif _run_mode == "loop":
+                _stage = "datagen"
+                _loop_reason = loop_datagen(_loop_ctx, cycle_idx + 1)
+                if _loop_reason is not None:
+                    pipeline_success = False
+                    _pipeline_exit_code = loop_failed(_loop_ctx, cycle_idx + 1, _loop_reason)
+                    raise typer.Exit(_pipeline_exit_code)
+                _cycle_ts_start = _loop_ctx.datagen.timestamp_start
+                _cycle_ts_end = _loop_ctx.datagen.timestamp_end
+                _cycle_dg_elapsed = _loop_ctx.datagen.datagen_elapsed_seconds
+                _cycle_dg_start = _loop_ctx.datagen.datagen_start
+                _cycle_dg_end = _loop_ctx.datagen.datagen_end
             elif total_cycles > 1:
                 # Run datagen for this cycle's time window
                 try:
@@ -3095,6 +3158,18 @@ def _run_once(
                 if collector.current_run is not None:
                     collector.current_run.cycles.append(_cm)
 
+            if _run_mode == "loop":
+                _stage = "loop gates"
+                _loop_reason = loop_learning(_loop_ctx, cycle_idx + 1)
+                if _loop_reason is None and cycle_idx == total_cycles - 1:
+                    _stage = "loop finish"
+                    _loop_reason = loop_finish(_loop_ctx)
+                    benchmark_qph = _loop_ctx.benchmark_qph
+                if _loop_reason is not None:
+                    pipeline_success = False
+                    _pipeline_exit_code = loop_failed(_loop_ctx, cycle_idx + 1, _loop_reason)
+                    raise typer.Exit(_pipeline_exit_code)
+
         if not pipeline_success:
             # A cycle's datagen failed or was refused: the corpus is half
             # built or replaced, so no maintenance or benchmark runs on it.
@@ -3119,6 +3194,11 @@ def _run_once(
                 "total_seconds": total_time,
             },
         )
+
+        if _run_mode == "loop":
+            # The benchmark and the scoring ran after the last iteration
+            # (cli/_loop.py); the batch post-cycle block does not apply.
+            return
 
         # Fold financial recall scoring into the batch run so the scorecard
         # shows real recall/precision, not just alert counts. Only
@@ -3703,6 +3783,8 @@ def _run_once(
         # A signal from here on does not stop the record being written (a
         # third one still does, cli/_interrupt.py).
         _interrupt.begin_seal()
+        if _run_mode == "loop" and _loop_ctx is not None:
+            loop_end(_loop_ctx, interrupted=_interrupted)
         # -- Phase 7/7: Results ----------------------------------------------------
         console.print()
         console.print("[bold dim]Phase 7/7: Results[/bold dim]")

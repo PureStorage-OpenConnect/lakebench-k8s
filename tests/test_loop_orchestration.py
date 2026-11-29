@@ -1,0 +1,794 @@
+"""Loop orchestration: the iteration hooks in ``cli/_loop.py`` driven with
+local fakes (a recording datagen deployer, a fake benchmark runner, a fake
+scorer), the way ``cli/_run.py``'s cycle loop calls them. The run command's
+own wiring is covered by the last tests, which run the real command with the
+hooks replaced by recorders."""
+
+from __future__ import annotations
+
+import json
+import types
+from datetime import datetime, timezone
+from typing import Any
+
+import pytest
+
+from lakebench.cli import _loop
+from lakebench.deploy import DeploymentResult, DeploymentStatus
+from lakebench.deploy.corpus import SeriesRead, series_problem
+from lakebench.exit_codes import ExitCode
+from lakebench.metrics import verdict as V
+from lakebench.metrics.collector import CycleMetrics, JobMetrics, PipelineMetrics
+from tests.conftest import make_config
+from tests.fixtures import stored_records as sr
+
+RUN_ID = "run-20261101-000000-abc123"
+T0 = datetime(2026, 11, 1, tzinfo=timezone.utc)
+
+
+def _cfg(cycles: int = 3):
+    return make_config(
+        recipe="hive-iceberg-spark-trino",
+        architecture={"pipeline": {"mode": "loop", "cycles": cycles}},
+        workload={"schema": "financial", "loop": {}},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Fakes
+# ---------------------------------------------------------------------------
+
+
+class Calls:
+    """Everything the fakes were asked to do, in order."""
+
+    def __init__(self) -> None:
+        self.events: list[tuple] = []
+        self.deployed: list[int] = []
+
+    def add(self, *event: Any) -> None:
+        self.events.append(event)
+
+    def named(self, name: str) -> list[tuple]:
+        return [e for e in self.events if e[0] == name]
+
+
+class FakeInterrupt:
+    def __init__(self, calls: Calls) -> None:
+        self.calls = calls
+
+    def creating(self, kind, name):
+        self.calls.add("creating", kind, name)
+
+    def not_created(self, kind, name):
+        self.calls.add("not_created", kind, name)
+
+    def datagen_created(self):
+        self.calls.add("datagen_created")
+
+    def finished(self, kind, name):
+        self.calls.add("finished", kind, name)
+
+
+class FakeJournal:
+    def __init__(self) -> None:
+        self.recorded: list[Any] = []
+
+    def record(self, *args, **kwargs):
+        self.recorded.append((args, kwargs))
+
+
+def _window(slice_index: int) -> tuple[str, str]:
+    """A slice's event-time window; slice 5 is placed out of order on purpose."""
+    day = 90 - slice_index if slice_index == 5 else slice_index
+    return (
+        f"2021-{1 + day // 28:02d}-{1 + day % 28:02d}",
+        f"2021-{1 + day // 28:02d}-{2 + day % 28:02d}",
+    )
+
+
+@pytest.fixture
+def world(monkeypatch):
+    """A recording deployer, series marker and clock, plus the settings a test
+    changes: ``fail_at`` (a slice whose deploy fails) and ``interrupt_at`` (a
+    slice whose deploy raises ``KeyboardInterrupt``)."""
+    calls = Calls()
+    state = types.SimpleNamespace(fail_at=None, interrupt_at=None, marks=[], mark="written")
+
+    class Deployer:
+        def __init__(self, engine, allow_stale_bronze=False, stale_record=None):
+            calls.add("deployer", allow_stale_bronze, stale_record)
+
+        def deploy_cycle(self, index, total):
+            calls.deployed.append(index)
+            calls.add("deploy", index, total)
+            if state.interrupt_at == index:
+                raise KeyboardInterrupt
+            if state.fail_at == index:
+                return DeploymentResult(
+                    component="datagen",
+                    status=DeploymentStatus.FAILED,
+                    message="no capacity",
+                    elapsed_seconds=0,
+                )
+            lo, hi = _window(index)
+            return DeploymentResult(
+                component="datagen",
+                status=DeploymentStatus.SUCCESS,
+                message="submitted",
+                elapsed_seconds=0,
+                details={"timestamp_start": lo, "timestamp_end": hi},
+            )
+
+        def wait_for_completion(self, timeout_seconds=None):
+            calls.add("wait", timeout_seconds)
+            return DeploymentResult(
+                component="datagen",
+                status=DeploymentStatus.SUCCESS,
+                message="done",
+                elapsed_seconds=0,
+            )
+
+    monkeypatch.setattr("lakebench.deploy.DatagenDeployer", Deployer)
+    monkeypatch.setattr("lakebench.deploy.DeploymentEngine", lambda cfg: object())
+
+    def record_cycle(cfg, cycle, total, run_id):
+        calls.add("marker", cycle, total, run_id)
+        return state.mark
+
+    monkeypatch.setattr(_loop, "_record_series_cycle", record_cycle)
+
+    # Each timed wait takes 2 s and each utc_now() is one minute later.
+    clock = {"t": 0.0, "n": 0}
+
+    def fake_time() -> float:
+        clock["t"] += 2.0
+        return clock["t"]
+
+    def fake_utc_now():
+        clock["n"] += 1
+        return datetime(2026, 11, 1, 0, clock["n"], tzinfo=timezone.utc)
+
+    monkeypatch.setattr(_loop, "time", types.SimpleNamespace(time=fake_time))
+    monkeypatch.setattr(_loop, "utc_now", fake_utc_now)
+
+    # Benchmark, scoring and the benchmark gate.
+    class Runner:
+        def __init__(self, cfg, tm_run_id=None):
+            calls.add("runner", tm_run_id)
+
+        def run_power(self, **kwargs):
+            calls.add("benchmark", kwargs["cache"], kwargs["iterations"], kwargs["query_timeout"])
+            return types.SimpleNamespace(
+                mode="power",
+                cache="hot",
+                scale=1.0,
+                qph=321.5,
+                total_seconds=11.0,
+                queries=[],
+                iterations=kwargs["iterations"],
+                engine="trino",
+            )
+
+    monkeypatch.setattr("lakebench.benchmark.BenchmarkRunner", Runner)
+
+    def score(cfg, run_id, *, covered, timeout):
+        calls.add("scoring", run_id, covered, timeout)
+        return {"status": "scored", "total_alerts": 120}
+
+    monkeypatch.setattr(_loop, "_score_financial_via_queries", score)
+    monkeypatch.setattr(_loop, "_benchmark_gate_problems", lambda cfg, queries: [])
+    state.calls = calls
+    return state
+
+
+def _ctx(world, cfg=None, *, n: int = 3) -> _loop.LoopContext:
+    cfg = cfg or _cfg(n)
+    run = PipelineMetrics(run_id=RUN_ID, deployment_name="loop-fixture", start_time=T0)
+    collector = types.SimpleNamespace(current_run=run)
+    collector.record_benchmark = lambda bench: setattr(run, "benchmark", bench)
+    return _loop.LoopContext(
+        cfg=cfg,
+        k8s=None,
+        job_manager=None,
+        monitor=None,
+        collector=collector,
+        metrics_storage=None,
+        journal=FakeJournal(),
+        console=types.SimpleNamespace(print=lambda *a, **k: None),
+        interrupt=FakeInterrupt(world.calls),
+        run_id=RUN_ID,
+        timeout=900,
+        stale_allowed=True,
+        stale_record={"objects_before": 4},
+        set_inflight=lambda job_type, state: None,
+    )
+
+
+def _gold(k: int, *, alerts=None, errors=None, tm: str = "pass") -> JobMetrics:
+    """The gold-finalize job of iteration *k* as the stage loop records it."""
+    return JobMetrics(
+        job_name="lakebench-gold-finalize",
+        job_type="gold-finalize",
+        start_time=T0,
+        end_time=T0,
+        elapsed_seconds=30.0,
+        success=True,
+        alerts_by_rule={"W1_structuring": 5, "W2_rapid_movement": 3} if alerts is None else alerts,
+        rule_errors=errors or {},
+        tm_invariants={str(k): {"cases_consistent": {"status": tm, "detail": "checked"}}},
+        tm_status={str(k): {"status": "ran", "reason": ""}},
+    )
+
+
+def run_loop(ctx: _loop.LoopContext, n: int, *, gold=None) -> dict[str, Any]:
+    """The cycle loop of ``cli/_run.py`` for a loop run: datagen, a gold job,
+    the cycle record, then the learning hook, and after the last iteration the
+    finish hook. A hook's reason stops the loop as a failed stage does. The
+    loop block is written at the end, as the run's finally does."""
+    gold = gold or (lambda k: _gold(k))
+    run = ctx.collector.current_run
+    out: dict[str, Any] = {"stopped_at": None, "reason": None}
+    try:
+        for k in range(1, n + 1):
+            reason = _loop.loop_datagen(ctx, k)
+            if reason is None:
+                dg = ctx.datagen
+                run.jobs.append(gold(k))
+                run.cycles.append(
+                    CycleMetrics(
+                        cycle_index=k - 1,
+                        timestamp_start=dg.timestamp_start,
+                        timestamp_end=dg.timestamp_end,
+                        datagen_elapsed_seconds=dg.datagen_elapsed_seconds,
+                        datagen_start=dg.datagen_start,
+                        datagen_end=dg.datagen_end,
+                    )
+                )
+                reason = _loop.loop_learning(ctx, k)
+            if reason is None and k == n:
+                reason = _loop.loop_finish(ctx)
+            if reason is not None:
+                _loop.loop_failed(ctx, k, reason)
+                out.update(stopped_at=k, reason=reason)
+                break
+    finally:
+        _loop.loop_end(ctx, interrupted=None)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Slices and the iteration-1 cycle record
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("cycles", "per_iteration"),
+    [
+        pytest.param(3, [list(range(16)), [16], [17]], id="three-iterations"),
+        pytest.param(5, [list(range(16)), [16], [17], [18], [19]], id="five-iterations"),
+    ],
+)
+def test_each_iteration_deploys_its_slices_of_sixty(world, cycles, per_iteration):
+    ctx = _ctx(world, n=cycles)
+    for k, expected in enumerate(per_iteration, start=1):
+        start = len(world.calls.deployed)
+        assert _loop.loop_datagen(ctx, k) is None
+        assert world.calls.deployed[start:] == expected, f"iteration {k}"
+    assert {e[2] for e in world.calls.named("deploy")} == {60}
+    # Every slice is recorded in the corpus series marker, in order, as sixty.
+    assert [e[1] for e in world.calls.named("marker")] == [
+        s for group in per_iteration for s in group
+    ]
+    assert {e[2] for e in world.calls.named("marker")} == {60}
+    assert {e[3] for e in world.calls.named("marker")} == {RUN_ID}
+
+
+def test_a_slice_runs_with_the_stale_bronze_flags_and_the_batch_interrupt_calls(world):
+    ctx = _ctx(world)
+    assert _loop.loop_datagen(ctx, 2) is None
+    assert world.calls.events[:6] == [
+        ("deployer", True, {"objects_before": 4}),
+        ("creating", "Job", "lakebench-datagen"),
+        ("deploy", 16, 60),
+        ("datagen_created",),
+        ("wait", 900),
+        ("finished", "Job", "lakebench-datagen"),
+    ]
+
+
+def test_the_first_iteration_is_one_cycle_record_over_sixteen_slices(world):
+    ctx = _ctx(world)
+    assert _loop.loop_datagen(ctx, 1) is None
+    dg = ctx.datagen
+    assert isinstance(dg, CycleMetrics)
+    assert dg.cycle_index == 0
+    # The first slice's datagen began first; the last slice's marker write ended it.
+    assert dg.datagen_start.startswith("2026-11-01T00:01:")
+    assert dg.datagen_end.startswith("2026-11-01T00:17:")
+    assert dg.datagen_start < dg.datagen_end
+    # Sixteen waits of 2 s each.
+    assert dg.datagen_elapsed_seconds == pytest.approx(32.0)
+    # The earliest start and latest end of the sixteen windows, slice 5's
+    # window being the latest.
+    starts = [_window(i)[0] for i in range(16)]
+    ends = [_window(i)[1] for i in range(16)]
+    assert dg.timestamp_start == min(starts)
+    assert dg.timestamp_end == max(ends)
+    assert dg.timestamp_end == _window(5)[1]
+
+
+def test_a_later_iteration_is_the_one_slice_it_deployed(world):
+    ctx = _ctx(world)
+    assert _loop.loop_datagen(ctx, 3) is None
+    assert ctx.datagen.cycle_index == 2
+    assert (ctx.datagen.timestamp_start, ctx.datagen.timestamp_end) == _window(17)
+    assert ctx.datagen.datagen_elapsed_seconds == pytest.approx(2.0)
+
+
+def test_the_first_slice_marks_the_series_as_begun(world, monkeypatch):
+    seen: list[str] = []
+    monkeypatch.setattr(_loop, "_cycle_series_after", lambda run, cfg, mark: seen.append(mark))
+    ctx = _ctx(world)
+    assert _loop.loop_datagen(ctx, 1) is None
+    # "begun" once, at slice 0, then the marker write result for every slice.
+    assert seen[0] == "begun"
+    assert seen.count("begun") == 1
+    assert seen[1:] == ["written"] * 16
+
+
+@pytest.mark.parametrize(
+    ("setting", "reason", "code"),
+    [
+        pytest.param(
+            {"fail_at": 4},
+            "datagen slice 4 failed: no capacity",
+            ExitCode.FAILED,
+            id="deploy-fails",
+        ),
+        pytest.param({"mark": "conflict"}, "replaced", ExitCode.REFUSED, id="marker-conflict"),
+    ],
+)
+def test_a_slice_that_fails_stops_the_hook_with_its_reason(world, setting, reason, code):
+    for key, value in setting.items():
+        setattr(world, key, value)
+    ctx = _ctx(world)
+    got = _loop.loop_datagen(ctx, 1)
+    assert got is not None and reason in got
+    assert ctx.exit_code == code
+    assert ctx.datagen is None
+    if "fail_at" in setting:
+        # Nothing is deployed after the failed slice.
+        assert world.calls.deployed == [0, 1, 2, 3, 4]
+        assert world.calls.named("not_created") == [("not_created", "Job", "lakebench-datagen")]
+
+
+# ---------------------------------------------------------------------------
+# Per-iteration gates
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("gold", "needle"),
+    [
+        pytest.param(lambda k: _gold(k), None, id="passes"),
+        pytest.param(
+            lambda k: _gold(k, errors={"W3_layering": "boom"}) if k == 1 else _gold(k),
+            "Detection rule W3_layering failed: boom",
+            id="crashed-rule",
+        ),
+        pytest.param(
+            lambda k: _gold(k, alerts={"W1_structuring": 0}) if k == 1 else _gold(k),
+            "zero alerts",
+            id="zero-alerts",
+        ),
+        pytest.param(
+            lambda k: _gold(k, tm="fail") if k == 1 else _gold(k),
+            "workflow invariant cases_consistent fail",
+            id="tm-invariant-fails",
+        ),
+    ],
+)
+def test_the_learning_hook_gates_each_iteration(world, gold, needle):
+    ctx = _ctx(world)
+    run = ctx.collector.current_run
+    run.jobs.append(gold(1))
+    reason = _loop.loop_learning(ctx, 1)
+    if needle is None:
+        assert reason is None
+        assert run.tm_operations["status"] == "pass"
+    else:
+        assert reason is not None and needle in reason
+
+
+def test_the_gate_of_iteration_two_judges_its_own_gold_job_and_every_tm_cycle(world):
+    ctx = _ctx(world)
+    run = ctx.collector.current_run
+    # Iteration 1 left a failed rule; iteration 2's job is clean.
+    run.jobs.extend([_gold(1, errors={"W3_layering": "boom"}), _gold(2)])
+    assert _loop.loop_learning(ctx, 2) is None
+    # A TM invariant that failed in iteration 1 still fails the gate at 2.
+    run.jobs[0] = _gold(1, tm="fail")
+    reason = _loop.loop_learning(ctx, 2)
+    assert reason is not None and "cycle 1: workflow invariant cases_consistent fail" in reason
+
+
+def test_a_missing_gold_job_fails_the_iteration(world):
+    ctx = _ctx(world)
+    reason = _loop.loop_learning(ctx, 1)
+    assert reason is not None and "gold-finalize" in reason
+
+
+# ---------------------------------------------------------------------------
+# The benchmark and planted scoring, once, after the last iteration
+# ---------------------------------------------------------------------------
+
+
+def test_benchmark_and_planted_scoring_run_once_after_the_last_iteration(world):
+    ctx = _ctx(world, n=3)
+    out = run_loop(ctx, 3)
+    assert out["stopped_at"] is None
+    names = [e[0] for e in world.calls.events]
+    assert names.count("benchmark") == 1
+    assert names.count("scoring") == 1
+    # After the last slice, benchmark first, then the scorer.
+    assert names.index("benchmark") > max(i for i, n in enumerate(names) if n == "marker")
+    assert names.index("scoring") > names.index("benchmark")
+    # The batch call's arguments: hot cache, the configured iterations, the
+    # AML per-query limit; the investigator queries read this run's tables.
+    assert world.calls.named("benchmark")[0] == ("benchmark", "hot", 3, 900)
+    assert world.calls.named("runner") == [("runner", RUN_ID)]
+    assert world.calls.named("scoring") == [("scoring", RUN_ID, None, 900)]
+    run = ctx.collector.current_run
+    assert run.benchmark.qph == 321.5
+    assert run.financial_scoring["status"] == "scored"
+    assert ctx.benchmark_qph == 321.5
+    assert run.loop == {"status": "pass", "failed_iteration": None}
+
+
+def test_a_failed_iteration_runs_no_benchmark_and_no_scoring(world):
+    ctx = _ctx(world, n=3)
+    out = run_loop(
+        ctx, 3, gold=lambda k: _gold(k, errors={"W3_layering": "boom"}) if k == 2 else _gold(k)
+    )
+    assert out["stopped_at"] == 2
+    names = {e[0] for e in world.calls.events}
+    assert not names & {"runner", "benchmark", "scoring"}
+    assert ctx.collector.current_run.benchmark is None
+
+
+def test_the_final_gate_fails_a_run_whose_scoring_did_not_score(world, monkeypatch):
+    monkeypatch.setattr(
+        _loop,
+        "_score_financial_via_queries",
+        lambda cfg, run_id, *, covered, timeout: {"status": "not_scored", "reason": "no manifest"},
+    )
+    ctx = _ctx(world, n=3)
+    out = run_loop(ctx, 3)
+    assert out["stopped_at"] == 3
+    assert "AML scoring did not produce a result: no manifest" in out["reason"]
+
+
+def test_scoring_that_returns_nothing_is_recorded_as_not_scored_and_fails(world, monkeypatch):
+    monkeypatch.setattr(_loop, "_score_financial_via_queries", lambda *a, **k: None)
+    ctx = _ctx(world, n=3)
+    out = run_loop(ctx, 3)
+    assert out["stopped_at"] == 3
+    assert ctx.collector.current_run.financial_scoring["status"] == "not_scored"
+
+
+def test_a_benchmark_that_raises_is_recorded_and_fails_the_run(world, monkeypatch):
+    def boom(self, **kwargs):
+        raise RuntimeError("trino is down")
+
+    monkeypatch.setattr("lakebench.benchmark.BenchmarkRunner.run_power", boom, raising=False)
+
+    class Broken:
+        def __init__(self, cfg, tm_run_id=None):
+            pass
+
+        run_power = boom
+
+    monkeypatch.setattr("lakebench.benchmark.BenchmarkRunner", Broken)
+    ctx = _ctx(world, n=3)
+    out = run_loop(ctx, 3)
+    assert out["stopped_at"] == 3
+    run = ctx.collector.current_run
+    assert run.benchmark is None
+    assert "RuntimeError: trino is down" in run.benchmark_error
+    assert "Benchmark did not complete" in out["reason"]
+
+
+# ---------------------------------------------------------------------------
+# Failure and interrupt
+# ---------------------------------------------------------------------------
+
+
+def test_a_failure_at_iteration_two_stops_the_loop_and_the_record_still_says_why(world):
+    ctx = _ctx(world, n=3)
+    out = run_loop(
+        ctx, 3, gold=lambda k: _gold(k, errors={"W3_layering": "boom"}) if k == 2 else _gold(k)
+    )
+    assert out["stopped_at"] == 2
+    # Iteration 3 never started.
+    assert world.calls.deployed == [*range(16), 16]
+    run = ctx.collector.current_run
+    assert run.loop["status"] == "fail"
+    failed = run.loop["failed_iteration"]
+    assert failed["iteration"] == 2
+    assert "Detection rule W3_layering failed: boom" in failed["reason"]
+    assert ctx.exit_code == ExitCode.FAILED
+    # The record that is saved carries the block.
+    saved = run.to_dict()
+    assert saved["loop"] == run.loop
+    from lakebench.metrics.storage import MetricsStorage
+
+    assert MetricsStorage()._dict_to_metrics(json.loads(json.dumps(saved))).loop == run.loop
+
+
+def test_a_failed_iteration_fails_the_verdict_with_its_reason(world):
+    ctx = _ctx(world, n=3)
+    run_loop(ctx, 3, gold=lambda k: _gold(k, tm="fail") if k == 2 else _gold(k))
+    run = ctx.collector.current_run
+    assert run.failure_reasons and "iteration 2" in run.failure_reasons[0]
+    rec = sr.load_record("1320bd")
+    rec["pipeline_benchmark"]["pipeline_mode"] = "loop"
+    rec["success"] = False
+    rec["failure_reasons"] = list(run.failure_reasons)
+    rec["loop"] = run.loop
+    v = V.verdict_from_record(rec)
+    assert v.status == "FAILED"
+    assert any(run.failure_reasons[0] in r for r in v.reasons)
+
+
+def test_an_interrupt_during_iteration_two_deploys_nothing_after_it(world):
+    world.interrupt_at = 16
+    ctx = _ctx(world, n=3)
+    with pytest.raises(KeyboardInterrupt):
+        run_loop(ctx, 3)
+    assert world.calls.deployed == [*range(16), 16]
+    names = {e[0] for e in world.calls.events}
+    assert not names & {"runner", "benchmark", "scoring"}
+    # Nothing says the run passed or which iteration failed: the record's
+    # interrupt block says why it stopped.
+    assert ctx.collector.current_run.loop == {"status": "unknown", "failed_iteration": None}
+
+
+def test_a_run_that_never_finished_reads_unknown(world):
+    ctx = _ctx(world)
+    _loop.loop_end(ctx, interrupted=None)
+    assert ctx.collector.current_run.loop == {"status": "unknown", "failed_iteration": None}
+
+
+# ---------------------------------------------------------------------------
+# The corpus series marker
+# ---------------------------------------------------------------------------
+
+
+class _Body:
+    def __init__(self, data: bytes) -> None:
+        self._data = data
+
+    def read(self) -> bytes:
+        return self._data
+
+
+class _FakeBoto:
+    """One object store key: the series marker."""
+
+    def __init__(self) -> None:
+        self.objects: dict[str, bytes] = {}
+
+    def get_object(self, Bucket, Key):  # noqa: N803
+        if Key not in self.objects:
+            err = Exception("missing")
+            err.response = {"Error": {"Code": "NoSuchKey"}}  # type: ignore[attr-defined]
+            raise err
+        return {"Body": _Body(self.objects[Key])}
+
+    def put_object(self, Bucket, Key, Body, ContentType=None):  # noqa: N803
+        self.objects[Key] = Body
+
+
+def test_the_series_marker_after_three_iterations_is_incomplete_so_a_batch_run_needs_regenerate(
+    world, monkeypatch
+):
+    from lakebench.cli import _run
+
+    boto = _FakeBoto()
+    s3 = types.SimpleNamespace(raw_client=boto)
+    monkeypatch.setattr("lakebench.deploy.corpus.pod_image_digest", lambda ns: (None, "no pod"))
+    monkeypatch.setattr("lakebench.deploy.datagen._s3_client_for", lambda cfg: s3)
+    monkeypatch.setattr(_loop, "_record_series_cycle", _run._record_series_cycle)
+
+    cfg = _cfg(3)
+    ctx = _ctx(world, cfg)
+    for k in (1, 2, 3):
+        assert _loop.loop_datagen(ctx, k) is None
+    (body,) = boto.objects.values()
+    marker = json.loads(body)
+    # 16 + 3 - 1 = 18 of 60 slices.
+    assert marker["cycles_total"] == 60
+    assert marker["cycles_complete"] == list(range(18))
+    assert ctx.collector.current_run.cycle_series["marker"] == "written"
+    assert ctx.collector.current_run.cycle_series["cycles_total"] == 60
+    # A run that reuses this corpus is refused: under any cycle count the
+    # marker is not the one the config describes, so it must be regenerated.
+    for cycles in (3, 12):
+        why = series_problem(_cfg(cycles), SeriesRead(series=marker))
+        assert why and "60" in why
+
+
+@pytest.mark.parametrize(
+    ("cfg", "total"),
+    [
+        pytest.param(_cfg(3), 60, id="loop-3"),
+        pytest.param(_cfg(12), 60, id="loop-12"),
+        pytest.param(
+            make_config(
+                recipe="hive-iceberg-spark-trino",
+                architecture={"pipeline": {"mode": "batch", "cycles": 4}},
+                workload={"schema": "financial"},
+            ),
+            4,
+            id="batch-4",
+        ),
+    ],
+)
+def test_the_series_record_counts_sixty_slices_only_for_a_loop_run(cfg, total):
+    from lakebench.cli._run import _cycle_series_record
+
+    assert _cycle_series_record(cfg, marker="begun", reused=False)["cycles_total"] == total
+
+
+# ---------------------------------------------------------------------------
+# The run command calls the hooks for a loop config and for no other mode
+# ---------------------------------------------------------------------------
+
+HOOKS = ("loop_datagen", "loop_learning", "loop_finish", "loop_end")
+
+
+def _recorders(monkeypatch, stop_at: int | None = None, *, end_hook: bool = True) -> list[tuple]:
+    """Replace the hooks with recorders. Datagen reports one slice window;
+    learning fails iteration *stop_at*; the end hook is kept as it is when
+    *end_hook* is false."""
+    seen: list[tuple] = []
+
+    def datagen(ctx, k):
+        seen.append(("loop_datagen", k))
+        ctx.datagen = CycleMetrics(
+            cycle_index=k - 1,
+            timestamp_start="2021-01-01",
+            timestamp_end="2021-02-01",
+            datagen_elapsed_seconds=1.0,
+            datagen_start="2026-11-01T00:00:00+00:00",
+            datagen_end="2026-11-01T00:01:00+00:00",
+        )
+        return None
+
+    def learning(ctx, k):
+        seen.append(("loop_learning", k))
+        return f"fixture failure at {k}" if k == stop_at else None
+
+    def finish(ctx):
+        seen.append(("loop_finish",))
+
+    def end(ctx, *, interrupted=None):
+        seen.append(("loop_end", interrupted))
+
+    monkeypatch.setattr(_loop, "loop_datagen", datagen)
+    monkeypatch.setattr(_loop, "loop_learning", learning)
+    monkeypatch.setattr(_loop, "loop_finish", finish)
+    if end_hook:
+        monkeypatch.setattr(_loop, "loop_end", end)
+    return seen
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    ["batch_c360", "batch_aml", "continuous_c360_skip_generate"],
+)
+def test_the_hooks_are_not_called_for_batch_and_continuous_runs(scenario, tmp_path, monkeypatch):
+    from tests.harness import run_harness as H
+
+    seen = _recorders(monkeypatch)
+    trace, _ = H.run_scenario_full(H.SCENARIOS[scenario], tmp_path, monkeypatch)
+    assert trace["runs_saved"] == 1
+    assert seen == []
+
+
+def _loop_scenario():
+    from tests.harness import run_harness as H
+
+    batch = H.SCENARIOS["batch_aml"]
+    config = H.base_config(
+        architecture={
+            "pipeline": {"mode": "loop", "cycles": 3},
+            "tables": H._AML_TABLES,
+        },
+        workload={
+            "schema": "financial",
+            "retention_workload": True,
+            "retention_months": 60,
+            "datagen": {"scale": 1, "seed": 43},
+            "loop": {},
+        },
+    )
+    return H.Scenario(
+        name="batch_aml",
+        argv=["--allow-stale-bronze", "--timeout", "1200", "--yes"],
+        config=config,
+        logs="batch_aml",
+        trino=batch.trino,
+    )
+
+
+def test_a_loop_run_calls_the_hooks_in_order_and_stops_at_a_reason(tmp_path, monkeypatch):
+    from tests.harness import run_harness as H
+
+    seen = _recorders(monkeypatch, stop_at=2, end_hook=False)
+    result, _ = H.invoke_scenario(_loop_scenario(), tmp_path, monkeypatch)
+    assert result.exit_code == ExitCode.FAILED, result.output
+    assert seen == [
+        ("loop_datagen", 1),
+        ("loop_learning", 1),
+        ("loop_datagen", 2),
+        ("loop_learning", 2),
+    ]
+    # The record is still written, and names the iteration and its reason.
+    rec = H.saved_record(tmp_path)
+    assert rec and rec["success"] is False
+    assert rec["loop"] == {
+        "status": "fail",
+        "failed_iteration": {"iteration": 2, "reason": "fixture failure at 2"},
+    }
+    assert any("iteration 2 failed: fixture failure at 2" in r for r in rec["verdict"]["reasons"])
+    assert len(rec["cycles"]) == 2
+
+
+def test_a_loop_run_calls_the_finish_hook_after_the_last_iteration_only(tmp_path, monkeypatch):
+    from tests.harness import run_harness as H
+
+    seen = _recorders(monkeypatch)
+    result, _ = H.invoke_scenario(_loop_scenario(), tmp_path, monkeypatch)
+    names = [e[0] for e in seen]
+    assert names == [
+        "loop_datagen",
+        "loop_learning",
+        "loop_datagen",
+        "loop_learning",
+        "loop_datagen",
+        "loop_learning",
+        "loop_finish",
+        "loop_end",
+    ], result.output
+    assert seen[-1] == ("loop_end", None)
+    # The batch post-cycle block did not run: no maintenance, no benchmark.
+    rec = H.saved_record(tmp_path)
+    assert "benchmark" not in rec or rec["benchmark"] is None
+    assert len(rec["cycles"]) == 3
+
+
+def test_a_stage_that_fails_inside_an_iteration_fails_the_loop_with_the_stage(world):
+    """The stage loop exits on a failed stage without calling a hook; the
+    loop block still names the iteration and the stage."""
+    ctx = _ctx(world, n=3)
+    run = ctx.collector.current_run
+    assert _loop.loop_datagen(ctx, 1) is None
+    assert _loop.loop_datagen(ctx, 2) is None
+    run.jobs.append(
+        JobMetrics(
+            job_name="lakebench-silver-build",
+            job_type="silver-build",
+            start_time=T0,
+            end_time=T0,
+            success=False,
+            error_message="driver exited with code 1",
+        )
+    )
+    _loop.loop_end(ctx, interrupted=None)
+    assert run.loop["status"] == "fail"
+    failed = run.loop["failed_iteration"]
+    assert failed["iteration"] == 2
+    assert "silver-build" in failed["reason"]
+    assert "driver exited with code 1" in failed["reason"]
