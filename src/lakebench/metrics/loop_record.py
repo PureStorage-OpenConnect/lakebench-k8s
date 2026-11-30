@@ -534,3 +534,117 @@ def headline_value(metric_id: str, iterations: Sequence[Mapping[str, Any]]) -> A
     ``KeyError`` for an id that is not a loop headline."""
     path = HEADLINE_PATHS[HEADLINE_IDS[metric_id]]
     return _dig(iterations[-1], path) if iterations else None
+
+
+# -- the loop table -----------------------------------------------------------
+
+_HEADLINE_COLUMNS = (
+    ("iter", 4, ">"),
+    ("month", 7, "<"),
+    ("rows M", 6, ">"),
+    ("s/Mrow", 6, ">"),
+    ("biz s", 5, ">"),
+    ("inv p50", 7, ">"),
+    ("maint s/GB", 10, ">"),
+    ("meta/GB", 8, ">"),
+)
+_BUSINESS_COLUMNS = (
+    ("alerts", 6, ">"),
+    ("ML", 2, ">"),
+    ("escal", 5, ">"),
+    ("pending", 7, ">"),
+    ("model", 5, ">"),
+)
+
+
+def _human_bytes(value: float | None) -> str | None:
+    if value is None:
+        return None
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if value < 1000 or unit == "GiB":
+            return f"{value:.0f} {unit}" if value >= 100 or unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return None  # unreachable
+
+
+def _fmt(value: Any, spec: str) -> str | None:
+    return None if value is None else format(value, spec)
+
+
+def _gold_job(cycle: Any) -> Any:
+    return next((j for j in cycle.jobs if getattr(j, "job_type", "") == "gold-finalize"), None)
+
+
+def alerts_by_rule(cycle: Any) -> dict[str, int]:
+    """The alerts one iteration's gold-finalize raised, per rule; empty when
+    it recorded none."""
+    return dict(getattr(_gold_job(cycle), "alerts_by_rule", None) or {})
+
+
+def _table_cells(cycle: Any) -> tuple[list[str | None], list[str | None]]:
+    """The cells of one iteration's row: the headline columns, then the
+    business ones. None prints as ``-``. ML and model are not measured yet."""
+    loop = cycle.loop or {}
+    system = loop.get("system") or {}
+    norm = system.get("normalised") or {}
+    spark = system.get("spark") or {}
+    months = loop.get("months") or {}
+    complete = months.get("complete") or []
+    # The newest month in the data: the one after the last complete month.
+    month = month_label(month_number(complete[-1]) + 1) if complete else None
+    rows = loop.get("history_rows")
+    headline = [
+        str(loop.get("k")),
+        month,
+        _fmt(rows / 1e6 if rows else None, ".1f"),
+        _fmt(norm.get("business_seconds_per_mrow"), ".1f"),
+        _fmt(spark.get("business_seconds"), ".0f"),
+        _fmt(system.get("investigator_p50_s"), ".2f"),
+        _fmt(norm.get("maintenance_s_per_gb"), ".2f"),
+        _human_bytes(norm.get("metadata_bytes_per_gb")),
+    ]
+    gold = _gold_job(cycle)
+    by_rule = alerts_by_rule(cycle)
+    tm_ops = getattr(gold, "tm_ops", None) or {}
+    escalated = (tm_ops.get("funnel") or {}).get("escalated")
+    dispositions = tm_ops.get("alerts_by_disposition")
+    pending = dispositions.get("pending_l1", 0) if isinstance(dispositions, dict) else None
+    business = [
+        _fmt(sum(by_rule.values()) if by_rule else None, "d"),
+        None,
+        _fmt(escalated, "d"),
+        _fmt(pending, "d"),
+        None,
+    ]
+    return headline, business
+
+
+def loop_table_lines(cycles: Sequence[Any]) -> list[str]:
+    """The loop table, one line per iteration after the header: the headline
+    columns, a bar, then the business ones. A column the run did not measure,
+    or a stage not built yet, prints ``-``."""
+
+    def line(headline: Sequence[str | None], business: Sequence[str | None]) -> str:
+        def cells(columns: Sequence[tuple[str, int, str]], values: Sequence[str | None]) -> str:
+            return "  ".join(
+                format("-" if value is None else value, f"{align}{width}")
+                for (_, width, align), value in zip(columns, values, strict=True)
+            )
+
+        return f"{cells(_HEADLINE_COLUMNS, headline)} | {cells(_BUSINESS_COLUMNS, business)}"
+
+    head = line([c[0] for c in _HEADLINE_COLUMNS], [c[0] for c in _BUSINESS_COLUMNS])
+    return [head, *(line(*_table_cells(c)) for c in cycles if getattr(c, "loop", None))]
+
+
+def loop_table_rows(cycles: Sequence[Any]) -> tuple[list[str], list[list[str]], int]:
+    """The loop table as cells: the column names, one row per iteration and
+    how many leading columns are headline ones (the rest are business). A
+    value that was not measured is ``-``."""
+    names = [c[0] for c in (*_HEADLINE_COLUMNS, *_BUSINESS_COLUMNS)]
+    rows = []
+    for cycle in cycles:
+        if getattr(cycle, "loop", None):
+            headline, business = _table_cells(cycle)
+            rows.append(["-" if v is None else v for v in (*headline, *business)])
+    return names, rows, len(_HEADLINE_COLUMNS)

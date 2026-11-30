@@ -652,7 +652,14 @@ class ReportGenerator:
         from lakebench.reports.scorecard import get_scorecard_block
 
         cs = metrics.config_snapshot or {}
-        mode = "Continuous" if self._is_sustained(metrics) else "Batch"
+        pb = metrics.pipeline_benchmark
+        mode = (
+            "Continuous"
+            if self._is_sustained(metrics)
+            else "Loop"
+            if pb and pb.pipeline_mode == "loop"
+            else "Batch"
+        )
         scale = cs.get("scale", "-")
         catalog = cs.get("catalog", "-")
         table_fmt = cs.get("table_format", "-")
@@ -1420,9 +1427,12 @@ class ReportGenerator:
         color: str = "#2563eb",
         width: int = 700,
         height: int = 200,
+        fmt: str = ",.0f",
+        first_x: int = 0,
     ) -> str:
         """*values* as an inline SVG line chart with dots (no scripts), or ""
-        below two points."""
+        below two points. *fmt* formats the y labels; *first_x* is the label of
+        the first point."""
         if len(values) < 2:
             return ""
 
@@ -1452,11 +1462,11 @@ class ReportGenerator:
             frac = i / 2
             y_labels += (
                 f'<text x="{margin_l - 8}" y="{margin_t + plot_h - frac * plot_h + 4}" '
-                f'text-anchor="end" fill="{color}" font-size="10">{lo + frac * (hi - lo):,.0f}</text>'
+                f'text-anchor="end" fill="{color}" font-size="10">{lo + frac * (hi - lo):{fmt}}</text>'
             )
         x_labels = "".join(
             f'<text x="{margin_l + (i / max(n - 1, 1)) * plot_w}" y="{margin_t + plot_h + 18}" '
-            f'text-anchor="middle" fill="#64748b" font-size="10">{i}</text>'
+            f'text-anchor="middle" fill="#64748b" font-size="10">{first_x + i}</text>'
             for i in range(n)
         )
         return (
@@ -1470,6 +1480,194 @@ class ReportGenerator:
             f'<text x="{margin_l}" y="{height - 2}" fill="{color}" font-size="11">{label}</text>'
             f"</svg>"
         )
+
+    # ------------------------------------------------------------------
+    # Loop mode: the iteration table and the curves over iterations
+    # ------------------------------------------------------------------
+
+    _LOOP_STAGE_COLORS = {
+        "bronze-verify": "bronze",
+        "silver-build": "silver",
+        "gold-finalize": "gold",
+        "tag": "datagen",
+    }
+
+    def _generate_loop_section(self, metrics: PipelineMetrics) -> str:
+        """The loop table (the terminal's columns and values), one chart per
+        headline curve and the alert volume per iteration. Only a loop run has
+        it."""
+        pb = metrics.pipeline_benchmark
+        if not pb or pb.pipeline_mode != "loop":
+            return ""
+        cycles = [c for c in metrics.cycles or [] if getattr(c, "loop", None)]
+        if not cycles:
+            return ""
+        from lakebench.metrics import loop_record as LR
+
+        e = _html_escape
+        names, rows, n_headline = LR.loop_table_rows(cycles)
+        head = "".join(
+            f'<th style="{"border-left: 2px solid var(--border);" if i == n_headline else ""}">'
+            f"{e(n)}</th>"
+            for i, n in enumerate(names)
+        )
+        body = "".join(
+            "<tr>"
+            + "".join(
+                f'<td style="{"border-left: 2px solid var(--border);" if i == n_headline else ""}">'
+                f"{e(v)}</td>"
+                for i, v in enumerate(row)
+            )
+            + "</tr>"
+            for row in rows
+        )
+        hint = "font-size: 0.8rem; color: var(--text-muted); margin-bottom: 0.75rem;"
+        table = f"""
+            <p style="{hint}">
+                One row per iteration. Month is the month the newest data falls in; the
+                months before it are complete. A dash is a value that was not measured.
+                Columns after the bar are business results: alerts raised, escalations and
+                pending alerts from the simulated investigation. ML and model are not
+                built yet.
+            </p>
+            <table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"""
+
+        systems = [(c.loop.get("system") or {}) for c in cycles]
+        first_x = int(cycles[0].loop.get("k") or 1)
+
+        def curve(title: str, values: list, label: str, fmt: str, note: str) -> str:
+            points = [v for v in values if v is not None]
+            if len(points) < 2 or len(points) != len(values):
+                chart = (
+                    f'<p style="{hint}">Not shown: fewer than two iterations measured it, '
+                    f"or one iteration did not.</p>"
+                )
+            else:
+                chart = self._render_line_chart_svg(
+                    [float(v) for v in values], e(label), fmt=fmt, first_x=first_x
+                )
+            return f'<h3>{e(title)}</h3><p style="{hint}">{note} X-axis: iteration.</p>{chart}'
+
+        # Business seconds per million history rows, one bar per iteration
+        # stacked by stage; the bar lengths share one scale.
+        bars = []
+        totals = []
+        for c, sys_ in zip(cycles, systems, strict=True):
+            mrows = (c.loop.get("history_rows") or 0) / 1e6
+            by_stage = ((sys_.get("spark") or {}).get("by_stage")) or {}
+            stages = {
+                name: st["seconds"] / mrows
+                for name, st in by_stage.items()
+                if mrows and st.get("load_class") == "business" and st.get("seconds") is not None
+            }
+            totals.append((sys_.get("normalised") or {}).get("business_seconds_per_mrow"))
+            bars.append((c.loop.get("k"), stages))
+        scale = max((sum(st.values()) for _, st in bars), default=0.0) or 1.0
+        bar_rows = ""
+        for (k, stages), total in zip(bars, totals, strict=True):
+            segments = "".join(
+                f'<div style="flex: {sec:.4f}; background: '
+                f"{self._STAGE_COLORS.get(self._LOOP_STAGE_COLORS.get(name, 'datagen'), '#94a3b8')}"
+                f'; height: 22px; min-width: 0;" title="{e(name)}: {sec:.1f} s per million rows">'
+                f"</div>"
+                for name, sec in stages.items()
+            )
+            width = sum(stages.values()) / scale * 100
+            shown = "-" if total is None else f"{total:.1f}"
+            bar_rows += (
+                '<div style="display: flex; align-items: center; margin-bottom: 0.3rem;">'
+                f'<span style="width: 5rem; font-size: 0.8rem;">iteration {e(str(k))}</span>'
+                f'<div style="flex: 1;"><div style="display: flex; width: {width:.1f}%; '
+                f'border-radius: 3px; overflow: hidden;">{segments}</div></div>'
+                f'<span style="width: 5rem; text-align: right; font-size: 0.8rem;">{shown}</span>'
+                "</div>"
+            )
+        legend = "".join(
+            f'<span style="display: inline-flex; align-items: center; margin-right: 1rem;">'
+            f'<span style="width: 12px; height: 12px; border-radius: 2px; margin-right: 0.3rem; '
+            f"display: inline-block; background: "
+            f'{self._STAGE_COLORS[color]};"></span>{e(name)}</span>'
+            for name, color in self._LOOP_STAGE_COLORS.items()
+        )
+        business = f"""
+            <h3>Business seconds per million history rows, by stage</h3>
+            <p style="{hint}">
+                Bars: normalised per million rows of silver history, split by stage; the
+                number at the right is the total. Below the bars: absolute business seconds
+                per iteration.
+            </p>
+            <div style="font-size: 0.75rem; color: var(--text-muted); margin-bottom: 0.5rem;">
+                {legend}
+            </div>
+            {bar_rows}
+            <h3>Business seconds per iteration</h3>
+            {
+            curve(
+                "Business seconds per iteration",
+                [(s_.get("spark") or {}).get("business_seconds") for s_ in systems],
+                "business seconds",
+                ",.0f",
+                "Absolute seconds of the business Spark stages.",
+            ).split("</h3>", 1)[1]
+        }"""
+
+        def series(key: str) -> list:
+            return [(s_.get("normalised") or {}).get(key) for s_ in systems]
+
+        curves = (
+            curve(
+                "Investigator p50 (seconds)",
+                [s_.get("investigator_p50_s") for s_ in systems],
+                "seconds",
+                ",.2f",
+                "The slowest investigator query's median over the sessions.",
+            )
+            + curve(
+                "Maintenance seconds per GB of silver",
+                series("maintenance_s_per_gb"),
+                "seconds per GB",
+                ",.2f",
+                "Table maintenance time over the current size of silver.",
+            )
+            + curve(
+                "Metadata bytes per GB of silver",
+                series("metadata_bytes_per_gb"),
+                "bytes per GB",
+                ",.0f",
+                "Iceberg metadata bytes over the current size of silver.",
+            )
+        )
+
+        per_rule = [LR.alerts_by_rule(c) for c in cycles]
+        rules = sorted({r for counts in per_rule for r in counts})
+        iter_head = "".join(f"<th>{e(str(c.loop.get('k')))}</th>" for c in cycles)
+        rule_rows = "".join(
+            f"<tr><td>{e(rule)}</td>"
+            + "".join(f"<td>{counts[rule] if rule in counts else '-'}</td>" for counts in per_rule)
+            + "</tr>"
+            for rule in rules
+        )
+        ml_row = "<tr><td>ML</td>" + "<td>-</td>" * len(cycles) + "</tr>"
+        alerts = f"""
+            <h3>Alerts per iteration by rule</h3>
+            <p style="{hint}">
+                Alerts the rules raised in each iteration's gold-finalize. ML alerts are not
+                built yet, so that row is a dash, not zero.
+            </p>
+            <table>
+                <thead><tr><th>Rule</th>{iter_head}</tr></thead>
+                <tbody>{rule_rows}{ml_row}</tbody>
+            </table>"""
+
+        return f"""
+        <section>
+            <h2>Loop iterations</h2>
+            {table}
+            {business}
+            {curves}
+            {alerts}
+        </section>
+        """
 
     def _generate_stability_section(self, metrics: PipelineMetrics) -> str:
         """Generate stability over time section (Layer 2, sustained mode only).
@@ -1667,6 +1865,7 @@ class ReportGenerator:
         maintenance_html = self._generate_maintenance_section(metrics)
         validity_html = self._generate_data_validity_section(metrics)
         stability_html = self._generate_stability_section(metrics)
+        loop_html = self._generate_loop_section(metrics)
         contention_html = self._generate_contention_section(metrics)
         overall_passed = fm.verdict == "PASSED"
         warnings = fm.warnings
@@ -1953,7 +2152,7 @@ class ReportGenerator:
 
         {contention_html}
 
-        {platform_html}
+        {loop_html}{platform_html}
 
         {config_html}
 
@@ -3803,6 +4002,16 @@ class ReportGenerator:
         sup = exp.get("support") or {}
         eff = exp.get("effective_maintenance") or {}
         rep = exp.get("repetitions") or {}
+        eff_reasons = list(eff.get("reasons") or [])
+        settings = exp.get("maintenance_settings") or "none"
+        pb = metrics.pipeline_benchmark
+        if pb and pb.pipeline_mode == "loop":
+            # Run-end maintenance is a batch step; a loop run maintains at the
+            # close of every iteration.
+            eff_reasons = [r for r in eff_reasons if "the run ended before maintenance" not in r]
+            settings = (
+                "maintenance runs at the close of each iteration and is shown in the Loop section"
+            )
 
         def comp(key: str) -> str:
             v = a.get(key) or {}
@@ -3838,14 +4047,14 @@ class ReportGenerator:
             (
                 "Maintenance (effective, what ran)",
                 f"{eff.get('id')} [{eff.get('detail_id') or ''}; {eff.get('basis') or ''}]"
-                + (f" -- {'; '.join(eff.get('reasons') or [])}" if eff.get("reasons") else ""),
+                + (f" -- {'; '.join(eff_reasons)}" if eff_reasons else ""),
             ),
             *(
                 [("Maintenance known limitations", "; ".join(eff["known_limitations"]))]
                 if eff.get("known_limitations")
                 else []
             ),
-            ("Maintenance settings", exp.get("maintenance_settings") or "none"),
+            ("Maintenance settings", settings),
             *(
                 [("In-stream QpH rounds", lim.get("benchmark_rounds"))]
                 if exp.get("mode") == "sustained"
