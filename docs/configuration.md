@@ -759,6 +759,8 @@ Advanced workload overrides. Most users should leave these at defaults and contr
 | `workload.tm_operations.max_alerts_per_customer` | integer | `50000` | advanced | Alerts replayed per customer; a hub customer's alerts past this are dispositioned over_capacity and counted in the report |
 | `workload.tm_operations.continuous_interval_seconds` | integer | `1800` | advanced | Continuous mode: seconds between operations passes. One pass costs minutes at scale 10, so running it every gold-refresh tick would wreck freshness |
 | `workload.tm_operations.counterparty_scenarios` | list | `["W1_connected_components", "W3_round_tripping", "W4_risk_propagation", "W17_layering_chain"]` | advanced | Scenarios declared to alert on counterparties as well as customers (graph overlays). An alert on a non-customer from any other scenario fails an invariant |
+| `workload.loop.seed` | integer | `7` | advanced | Seed of the loop's hash-based selections and of the model it trains |
+| `workload.loop.model.train_max_rows` | integer | `20000000` | advanced | Most rows a challenger trains on. Training keeps every alert the analysts escalated and samples the rest to fit; the record states the fraction kept when the cap binds |
 
 ### Architecture -- Benchmark
 

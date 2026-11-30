@@ -889,6 +889,15 @@ def build_experiment(metrics: Any) -> dict[str, Any] | None:
     if headroom is not None:
         # Diagnostic: how close each stage came to the per-job timeout.
         limits["headroom_pct"] = headroom
+    capped = _train_cap(metrics, inputs)
+    if capped is not None:
+        # Shown with the limits, not a bound kind: it names the iterations a
+        # loop's training sample was cut, which the config does not fix.
+        limits["model_train_cap"] = capped
+        limits["bound"].append(
+            f"loop model.train_max_rows ({capped['train_max_rows']}): negatives sampled in "
+            f"iteration {', '.join(str(k) for k in capped['iterations'])}"
+        )
     if mode == "sustained":
         # The trickle is shown with the limits but is not a bound kind:
         # every continuous run sets one (metrics/bounds.py).
@@ -1049,6 +1058,23 @@ def _investigators(metrics: Any, inputs: Mapping[str, Any], mode: str) -> dict[s
     if isinstance(ran, bool) or not isinstance(ran, int):
         ran = 0
     return {"requested": requested, "run": ran}
+
+
+def _train_cap(metrics: Any, inputs: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The loop's row cap and the iterations whose decision kept under all of
+    the negatives (``sample_fraction`` below 1); None when none did, so batch,
+    continuous and uncapped loop records carry nothing."""
+    iterations = []
+    for cycle in getattr(metrics, "cycles", None) or []:
+        loop = getattr(cycle, "loop", None) or {}
+        fraction = ((loop.get("business") or {}).get("model") or {}).get("sample_fraction")
+        if isinstance(fraction, (int, float)) and fraction < 1:
+            iterations.append(loop.get("k"))
+    if not iterations:
+        return None
+    params = (inputs.get("workload") or {}).get("parameters") or {}
+    rows = ((params.get("loop") or {}).get("model") or {}).get("train_max_rows")
+    return {"train_max_rows": rows, "iterations": iterations}
 
 
 def _requested_effective(metrics: Any, limits: Mapping[str, Any]) -> dict[str, Any]:

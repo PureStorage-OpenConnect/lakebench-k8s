@@ -81,6 +81,10 @@ REPRODUCE_TIMEOUT_S = 300
 #: The seed of the loop's hash selections when the config sets none.
 DEFAULT_SEED = 7
 
+#: The first iteration that trains a model: the second, once the first has
+#: left a complete month to learn from.
+FIRST_TRAIN_ITERATION = 2
+
 #: The sources the period close adds to an iteration's record.
 PERIOD_SOURCES = ("investigators", "maintenance", "reproduce", "storage", "platform")
 
@@ -396,7 +400,8 @@ def _gold_jobs(ctx: LoopContext) -> list[Any]:
 
 def loop_learning(ctx: LoopContext, k: int) -> str | None:
     """The learning half of iteration *k*, after its stages: the gates, the tag
-    stage, then the investigator sessions. The gates are the AML batch gate
+    stage, model training from the second iteration, then the investigator
+    sessions. The gates are the AML batch gate
     over the iteration's own gold-finalize job (crashed rules, zero alerts) and
     the TM verdict over every gold-finalize job so far. The scoring is a
     stand-in carrying the job's own alert count, because planted scoring runs
@@ -404,9 +409,10 @@ def loop_learning(ctx: LoopContext, k: int) -> str | None:
     whose log gave no counts only warns that detection could not be confirmed,
     as a batch run does.
 
-    The tag stage runs only when the gates pass, and the sessions and the
-    period close (:func:`loop_close`) only when the tag stage did. The
-    iteration's record (``cycles[k].loop``) is written whichever way it ends."""
+    The tag stage runs only when the gates pass, training only when the tag
+    stage did, and the sessions and the period close (:func:`loop_close`) only
+    when training did. The iteration's record (``cycles[k].loop``) is written
+    whichever way it ends."""
     ctx.sources = {}
     gold_jobs = _gold_jobs(ctx)
     if len(gold_jobs) < k:
@@ -438,6 +444,8 @@ def loop_learning(ctx: LoopContext, k: int) -> str | None:
         tag_job, reason = _tag(ctx, k)
         if tag_job is not None and tag_job.end_time:
             ctx.sources["window_end"] = tag_job.end_time.isoformat()
+    if reason is None and k >= FIRST_TRAIN_ITERATION:
+        reason = _train(ctx, k)
     if reason is None:
         ctx.sources["investigators"] = investigate(ctx.cfg, ctx.run_id)
     _record_iteration(ctx, k)
@@ -481,13 +489,11 @@ def investigate(cfg: Any, run_id: str) -> dict[str, Any]:
     return record
 
 
-def _tag(ctx: LoopContext, k: int) -> tuple[JobMetrics | None, str | None]:
-    """The tag stage of iteration *k*: the tag app pins silver and gold at the
-    iteration's end and reports the period the silver history spans. Returns the
-    app's job record (None when it was never created) and the reason the
+def _run_app(ctx: LoopContext, k: int, job_type: JobType) -> tuple[JobMetrics | None, str | None]:
+    """Run a loop app of iteration *k* and keep its job on the iteration's
+    cycle. Returns the job (None when it was never created) and the reason the
     iteration fails, else None."""
-    ctx.tagged = True
-    job = submit_loop_app(ctx, JobType.LOOP_TAG, loop_env(ctx, k))
+    job = submit_loop_app(ctx, job_type, loop_env(ctx, k))
     if isinstance(job, str):
         return None, job
     run = ctx.collector.current_run
@@ -495,6 +501,18 @@ def _tag(ctx: LoopContext, k: int) -> tuple[JobMetrics | None, str | None]:
         run.cycles[k - 1].jobs.append(job)
     if not job.success:
         return job, f"{job.job_type} failed: {job.error_message}"
+    return job, None
+
+
+def _tag(ctx: LoopContext, k: int) -> tuple[JobMetrics | None, str | None]:
+    """The tag stage of iteration *k*: the tag app pins silver and gold at the
+    iteration's end and reports the period the silver history spans. Returns the
+    app's job record (None when it was never created) and the reason the
+    iteration fails, else None."""
+    ctx.tagged = True
+    job, reason = _run_app(ctx, k, JobType.LOOP_TAG)
+    if reason is not None:
+        return job, reason
     period = [e for e in ctx.events if e.get("k") == k and e.get("event") == "period"]
     if not period:
         return job, f"loop-tag printed no period for iteration {k}"
@@ -502,6 +520,15 @@ def _tag(ctx: LoopContext, k: int) -> tuple[JobMetrics | None, str | None]:
     ctx.periods.append({"k": k, "min_ts": period[-1]["min_ts"], "max_ts": period[-1]["max_ts"]})
     _write_periods(ctx)
     return job, None
+
+
+def _train(ctx: LoopContext, k: int) -> str | None:
+    """The train stage of iteration *k*: the train app fits a challenger on the
+    analysts' decisions up to the iteration's tag and promotes it only if it
+    beats the model in production. Returns the reason the iteration fails, else
+    None. The app's ``decision`` event is read into the record; it keeps
+    production without failing when there is nothing to learn from yet."""
+    return _run_app(ctx, k, JobType.LOOP_TRAIN)[1]
 
 
 def _record_iteration(ctx: LoopContext, k: int) -> None:

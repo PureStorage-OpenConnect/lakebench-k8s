@@ -193,6 +193,20 @@ _LOOP_APP_PROFILE: dict[str, Any] = {
 }
 _JOB_PROFILES["loop-tag"] = dict(_LOOP_APP_PROFILE)
 _JOB_PROFILES["loop-cleanup"] = dict(_LOOP_APP_PROFILE)
+
+#: Loop apps whose work is another job's, sized as that job: they take its
+#: profile, stage key, overrides, scratch and warehouse, so a loop app never
+#: runs at a size its deployment was not sized for. Model training reads and
+#: sorts the same tables gold-finalize does.
+LOOP_SIZING_ALIAS: dict[str, str] = {"loop-train": "gold-finalize"}
+
+
+def _sized_as(job_type: str) -> str:
+    """The job type whose sizing *job_type* takes: itself, or the one
+    :data:`LOOP_SIZING_ALIAS` names. Every sizing lookup goes through it."""
+    return LOOP_SIZING_ALIAS.get(job_type, job_type)
+
+
 # The reference detector runs on silver-build's profile with a fixed
 # scratch size.
 _JOB_PROFILES["score-financial-reference"] = {
@@ -351,6 +365,7 @@ def _resolve_job_profile(job_type: str, schema_type: str | None = None) -> dict[
     the result without corrupting module-level state. Returns ``None`` if the
     base job type is unknown.
     """
+    job_type = _sized_as(job_type)
     base = _JOB_PROFILES.get(job_type)
     if base is None:
         return None
@@ -536,6 +551,7 @@ _STAGE_OF = {
 def _stage_setting(job_type: str, config: Any | None, suffix: str) -> Any:
     """The ``<stage>_<suffix>`` value *config* sets for *job_type*, or None:
     one key per stage, sizing the job of the run's mode (``stage_key_applies``)."""
+    job_type = _sized_as(job_type)
     stage = _STAGE_OF.get(job_type)
     if config is None or stage is None or not stage_key_applies(job_type, config):
         return None
@@ -636,7 +652,7 @@ def stage_profile(
 
 def _cores_set(job_type: str, config: Any | None) -> bool:
     """Whether the config itself sets *job_type*'s ``*_executor_cores``."""
-    field = f"{job_type.split('-')[0]}_executor_cores"
+    field = f"{_sized_as(job_type).split('-')[0]}_executor_cores"
     return config is not None and field in config.platform.compute.spark.model_fields_set
 
 
@@ -802,6 +818,7 @@ def stage_key_applies(job_type: str, config: Any) -> bool:
     """
     from lakebench.config.schema import is_continuous_mode
 
+    job_type = _sized_as(job_type)
     return not (
         job_type not in STREAMING_JOB_TYPES
         and is_continuous_mode(config.architecture.pipeline.mode)
@@ -818,6 +835,7 @@ def executor_override(job_type: str, config: Any | None) -> int | None:
     of them runs. See ``stage_key_applies`` for the one job that runs in the
     other mode.
     """
+    job_type = _sized_as(job_type)
     if config is None or job_type not in EXECUTOR_OVERRIDE_FIELDS:
         return None
     field = EXECUTOR_OVERRIDE_FIELDS[job_type][0]
@@ -837,6 +855,7 @@ def scratch_override(job_type: str, config: Any | None) -> str | None:
     where the stage key applies, else ``executor_scratch``."""
     if config is None:
         return None
+    job_type = _sized_as(job_type)
     spark = config.platform.compute.spark
     if job_type in EXECUTOR_OVERRIDE_FIELDS and stage_key_applies(job_type, config):
         stage = EXECUTOR_OVERRIDE_FIELDS[job_type][0].split("_")[0]
@@ -1002,7 +1021,7 @@ def effective_driver(job_type: str, profile: dict, config: Any | None) -> tuple[
     if (
         _parse_spark_major(config.images.spark) < 4
         and set_memory is None
-        and job_type in (JobType.SILVER_BUILD.value, JobType.GOLD_FINALIZE.value)
+        and _sized_as(job_type) in (JobType.SILVER_BUILD.value, JobType.GOLD_FINALIZE.value)
     ):
         memory = "24g"
     if set_cores is not None:
@@ -1861,9 +1880,11 @@ class JobType(Enum):
     # W4/W8 precision work) must be validated against before it ships.
     SCORE_FINANCIAL_REFERENCE = "score-financial-reference"
 
-    # Loop mode's own Spark apps: tag the tables of an iteration, and drop
-    # the tags at the run's end.
+    # Loop mode's own Spark apps: tag the tables of an iteration, train a
+    # model on the analyst decisions so far, and drop the tags at the run's
+    # end.
     LOOP_TAG = "loop-tag"
+    LOOP_TRAIN = "loop-train"
     LOOP_CLEANUP = "loop-cleanup"
 
 
@@ -1903,11 +1924,18 @@ def _deps_ready_init(cfg: LakebenchConfig, deps: Any) -> dict[str, Any]:
 
 # Jobs whose driver installs the reference wheels (py-reference group) from
 # the deployment's dependency set into REFERENCE_PY_DEPS_DIR.
-REFERENCE_SET_JOB_TYPES: tuple[JobType, ...] = (JobType.SCORE_FINANCIAL_REFERENCE,)
+REFERENCE_SET_JOB_TYPES: tuple[JobType, ...] = (
+    JobType.SCORE_FINANCIAL_REFERENCE,
+    JobType.LOOP_TRAIN,
+)
 
 # The loop's own apps; they set the executor storage-byte schemes themselves
 # when the exporter that normally sets them is off.
-LOOP_JOB_TYPES: tuple[JobType, ...] = (JobType.LOOP_TAG, JobType.LOOP_CLEANUP)
+LOOP_JOB_TYPES: tuple[JobType, ...] = (
+    JobType.LOOP_TAG,
+    JobType.LOOP_TRAIN,
+    JobType.LOOP_CLEANUP,
+)
 
 
 # The streaming jobs in data-flow order, upstream first (the concurrent
@@ -2479,6 +2507,7 @@ class SparkJobManager:
         # The loop's apps are financial-only too, and run on any config the
         # manifest is built for.
         script_map.setdefault(JobType.LOOP_TAG, "loop_tag.py")
+        script_map.setdefault(JobType.LOOP_TRAIN, "loop_train.py")
         script_map.setdefault(JobType.LOOP_CLEANUP, "loop_cleanup.py")
         # Use local:// to reference scripts already in the container filesystem
         # (projected from the lakebench-scripts-<role> ConfigMaps)
@@ -2532,7 +2561,7 @@ class SparkJobManager:
         # Warehouse bucket depends on which stage writes: gold jobs target the
         # gold bucket, bronze-ingest targets the bronze bucket, all others
         # target the silver bucket so Iceberg table data lands correctly.
-        if job_type in (JobType.GOLD_FINALIZE, JobType.GOLD_REFRESH):
+        if JobType(_sized_as(job_type.value)) in (JobType.GOLD_FINALIZE, JobType.GOLD_REFRESH):
             warehouse_bucket = s3.buckets.gold
         elif job_type == JobType.BRONZE_INGEST:
             warehouse_bucket = s3.buckets.bronze
@@ -2935,8 +2964,9 @@ class SparkJobManager:
             key = "spark.executor.metrics.fileSystemSchemes"
             spark_conf[key] = jmx_exporter.SPARK_CONF[key]
 
-        # The reference detector trains on the driver only; executors do not
-        # need the packages. Driver-side only.
+        # The reference detector trains on the driver only, and the loop's
+        # training needs numpy on the driver for MLlib's vectors; executors do
+        # not need the packages. Driver-side only.
         if job_type in REFERENCE_SET_JOB_TYPES:
             # The frozen scorer reads its packages from /opt/lb-pydeps. They
             # are installed from the deployment's set, hash-checked against

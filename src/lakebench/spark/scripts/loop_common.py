@@ -31,6 +31,17 @@ LOOP_ROOT = "_ml_loop"
 #: feature window (395 days) plus the 14 days a feature looks back.
 LOOKBACK_DAYS = 410
 
+#: The loop's model: boosting rounds and tree depth of the gradient-boosted
+#: classifier, the scorable months a challenger trains on, and the margin in
+#: average precision a challenger must beat production by to replace it.
+GBT_MAX_ITER = 50
+GBT_MAX_DEPTH = 5
+TRAIN_MONTHS = 12
+PROMOTE_MARGIN = 0.01
+
+#: Seed of every hash selection and of the model when the loop config has none.
+DEFAULT_SEED = 7
+
 #: Columns that hold the planted answer or the simulated analyst's hidden
 #: truth. A loop decision never reads them.
 TRUTH_COLUMNS = frozenset({"simulated_truth", "analyst_correct", "qa_disposition", "qa_disagrees"})
@@ -73,6 +84,11 @@ def loop_config():
 
 def catalog():
     return env("LB_ICEBERG_CATALOG", os.environ.get("CATALOG_NAME") or "lakehouse")
+
+
+def loop_seed():
+    """The loop's ``seed`` setting."""
+    return int(loop_config().get("seed", DEFAULT_SEED))
 
 
 def emit(event):
@@ -132,6 +148,11 @@ _PIPELINE_TABLES = (
 KEY_TABLES = ("LB_FINANCIAL_SILVER_TRANSACTIONS", "LB_FINANCIAL_GOLD_ALERTS")
 
 
+def pipeline_table(env_name):
+    """The configured name of the pipeline table whose env var is *env_name*."""
+    return os.environ.get(env_name) or dict(_PIPELINE_TABLES)[env_name]
+
+
 def pipeline_tables():
     """``namespace.table`` of every silver and gold table the pipeline writes."""
     return [os.environ.get(name) or default for name, default in _PIPELINE_TABLES]
@@ -189,11 +210,11 @@ def lookback(txns, month_start):
 def pick(df, n, *keys, seed=None):
     """*n* rows of *df* chosen by ``ORDER BY xxhash64(seed, *keys)``: the same
     rows on every run, whatever the partitioning. The seed is the loop's
-    ``seed`` setting, 7 when it has none."""
+    ``seed`` setting."""
     from pyspark.sql import functions as F
 
     if seed is None:
-        seed = int(loop_config().get("seed", 7))
+        seed = loop_seed()
     cols = [F.col(k) if isinstance(k, str) else k for k in keys]
     return df.orderBy(F.xxhash64(F.lit(seed), *cols), *cols).limit(n)
 

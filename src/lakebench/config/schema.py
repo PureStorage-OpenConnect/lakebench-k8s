@@ -2189,6 +2189,21 @@ class TmOperationsConfig(ConfigModel):
         }
 
 
+class LoopModelConfig(ConfigModel):
+    """The model the loop trains each iteration from the second."""
+
+    train_max_rows: int = Field(
+        default=20_000_000,
+        ge=100_000,
+        le=200_000_000,
+        description=(
+            "Most rows a challenger trains on. Training keeps every alert the "
+            "analysts escalated and samples the rest to fit; the record states the "
+            "fraction kept when the cap binds"
+        ),
+    )
+
+
 class LoopConfig(ConfigModel):
     """Loop mode settings, written as `workload.loop` (accepted only when
     `pipeline.mode` is `loop`).
@@ -2197,6 +2212,14 @@ class LoopConfig(ConfigModel):
     constants; the block marks the run as a loop and holds the settings the
     loop's own stages add.
     """
+
+    seed: int = Field(
+        default=7,
+        ge=0,
+        description="Seed of the loop's hash-based selections and of the model it trains",
+    )
+    model: LoopModelConfig = Field(default_factory=LoopModelConfig)
+    """The model the loop trains and promotes."""
 
 
 class WorkloadConfig(ConfigModel):

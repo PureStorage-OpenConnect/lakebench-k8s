@@ -89,6 +89,26 @@ REFUSALS = [
         "unknown_key",
         id="unknown-loop-key",
     ),
+    pytest.param(
+        {"workload": {"schema": "financial", "loop": {"seed": -1}}},
+        "greater than or equal to 0",
+        id="seed-negative",
+    ),
+    pytest.param(
+        {"workload": {"schema": "financial", "loop": {"model": {"train_max_rows": 99_999}}}},
+        "greater than or equal to 100000",
+        id="train-max-rows-below-bound",
+    ),
+    pytest.param(
+        {"workload": {"schema": "financial", "loop": {"model": {"train_max_rows": 200_000_001}}}},
+        "less than or equal to 200000000",
+        id="train-max-rows-above-bound",
+    ),
+    pytest.param(
+        {"workload": {"schema": "financial", "loop": {"model": {"depth": 3}}}},
+        "depth",
+        id="unknown-model-key",
+    ),
 ]
 
 
@@ -114,6 +134,33 @@ def test_loop_config_with_defaults_loads(cycles):
     assert cfg.architecture.pipeline.cycles == cycles
     assert cfg.architecture.workload.loop == LoopConfig()
     assert cfg.architecture.pipeline.mode.value == "loop"
+
+
+@pytest.mark.parametrize(
+    "loop",
+    [
+        {"seed": 0, "model": {"train_max_rows": 100_000}},
+        {"seed": 2**31, "model": {"train_max_rows": 200_000_000}},
+    ],
+)
+def test_loop_seed_and_row_cap_accept_their_bounds(loop):
+    cfg = _loop(workload={"schema": "financial", "loop": loop})
+    assert cfg.architecture.workload.loop.model_dump() == loop
+
+
+def test_loop_seed_and_row_cap_have_one_default_everywhere(load_script, monkeypatch):
+    from lakebench.cli import _loop as loop_cli
+
+    default = LoopConfig()
+    common, train = load_script("loop_common"), load_script("loop_train")
+    assert default.seed == common.DEFAULT_SEED == loop_cli.DEFAULT_SEED == 7
+    assert default.model.train_max_rows == train.DEFAULT_TRAIN_MAX_ROWS == 20_000_000
+    # An app handed no settings falls back to them; one handed the config reads it.
+    monkeypatch.delenv("LB_LOOP_CONFIG_JSON", raising=False)
+    assert (common.loop_seed(), train.train_max_rows()) == (7, 20_000_000)
+    custom = LoopConfig(seed=11, model={"train_max_rows": 150_000})
+    monkeypatch.setenv("LB_LOOP_CONFIG_JSON", json.dumps(custom.model_dump(mode="json")))
+    assert (common.loop_seed(), train.train_max_rows()) == (11, 150_000)
 
 
 def test_loop_mode_is_not_continuous():
@@ -284,7 +331,7 @@ def test_parse_loop_lines_reads_the_known_events_in_order():
     ("line", "problem"),
     [
         pytest.param(
-            '[loop] {"event":"decision","stage":"train","k":2}', "unknown event", id="unknown"
+            '[loop] {"event":"stage_start","stage":"train","k":2}', "unknown event", id="unknown"
         ),
         pytest.param("[loop] {not json", "is not JSON", id="not-json"),
         pytest.param('[loop] ["tag"]', "not an object with an event", id="not-an-object"),
@@ -455,7 +502,7 @@ def test_a_failing_stage_fails_the_iteration_with_its_reason():
     assert skipped["stages"]["tag"]["reason"] == "no new complete month"
     assert skipped["status"] == "pass"
     with pytest.raises(ValueError, match="unknown stage"):
-        LR.build_iteration(1, [], [{"event": "skip", "stage": "train", "k": 1}], {})
+        LR.build_iteration(1, [], [{"event": "skip", "stage": "nonesuch", "k": 1}], {})
 
 
 def test_cycle_record_serialises_its_loop_block_only_when_it_has_one():
@@ -1125,3 +1172,409 @@ def test_the_loop_table_is_printed_as_plain_lines_and_nothing_for_a_run_without_
     # No markup (a bracket in a cell is text) and no wrapping at the terminal width.
     assert [t for t, _ in table] == loop_cli.loop_table_lines([_cycle(1)])
     assert all(kw == {"markup": False, "highlight": False, "soft_wrap": True} for _, kw in table)
+
+
+# ---------------------------------------------------------------------------
+# Train and promote
+# ---------------------------------------------------------------------------
+
+#: The decision the train app prints when it promotes its first model.
+DECISION = {
+    "event": "decision",
+    "stage": "train",
+    "k": 2,
+    "promoted": True,
+    "reason": "no production model",
+    "ap_challenger": 0.123,
+    "ap_production": None,
+    "units": 900,
+    "positives": 30,
+    "censored_units": 4,
+    "train_rows": 850,
+    "sample_fraction": 1.0,
+    "eval_units": 120,
+    "eval_positives": 9,
+    "ml_only_escalations": 3,
+    "version_in_production": "v2",
+}
+
+
+@pytest.mark.parametrize(
+    ("ap_challenger", "ap_production", "eval_positives", "has_production", "promoted", "reason"),
+    [
+        pytest.param(None, None, 0, False, True, "no production model", id="no-production"),
+        pytest.param(0.12, None, 40, False, True, "no production model", id="first-model"),
+        # The margin is 0.01 and averages are compared in thousandths, so a
+        # challenger that gained exactly the margin is promoted.
+        pytest.param(0.12, 0.11, 40, True, True, "gained 0.010 over", id="margin-met-exactly"),
+        pytest.param(0.30, 0.11, 40, True, True, "gained 0.190 over", id="margin-beaten"),
+        pytest.param(0.119, 0.11, 40, True, False, "under the 0.01 margin", id="margin-missed"),
+        pytest.param(0.05, 0.11, 40, True, False, "gained -0.060", id="worse"),
+        pytest.param(None, None, 0, True, False, "unknown: no positive", id="no-positives"),
+    ],
+)
+def test_promotion_rule(
+    load_script, ap_challenger, ap_production, eval_positives, has_production, promoted, reason
+):
+    train = load_script("loop_train")
+    got_promoted, got_reason = train.promotion(
+        ap_challenger, ap_production, eval_positives, has_production
+    )
+    assert got_promoted is promoted
+    assert reason in got_reason
+    assert train.PROMOTE_MARGIN == 0.01
+
+
+@pytest.mark.parametrize(
+    ("positives", "negatives", "max_rows", "kept"),
+    [
+        pytest.param(10, 90, 100, 1_000_000, id="exactly-fits"),
+        pytest.param(10, 90, 1000, 1_000_000, id="fits"),
+        pytest.param(10, 990, 500, 490_000_000 // 990, id="sampled-under-the-cap"),
+        pytest.param(10, 10_000_000, 100, 9, id="rounded-down-never-over"),
+    ],
+)
+def test_the_negatives_are_sampled_to_fit_under_the_row_cap(
+    load_script, positives, negatives, max_rows, kept
+):
+    train = load_script("loop_train")
+    threshold = train.sample_threshold(positives, negatives, max_rows)
+    assert threshold == kept
+    assert positives + negatives * threshold / train.SAMPLE_BUCKETS <= max_rows
+
+
+def test_positives_over_the_row_cap_fail_the_app(load_script):
+    train, common = load_script("loop_train"), load_script("loop_common")
+    with pytest.raises(common.LoopContractError, match="do not fit under the 100 row cap"):
+        train.sample_threshold(100, 5000, 100)
+
+
+class _Store:
+    """The small-file store of the train app on the local disk; like the Hadoop
+    file system a rename onto an existing file moves nothing."""
+
+    def __init__(self, rename_works=True):
+        self.rename_works = rename_works
+
+    def exists(self, path):
+        import os
+
+        return os.path.exists(path)
+
+    def read(self, path):
+        with open(path) as f:
+            return f.read()
+
+    def write(self, path, text):
+        import os
+
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    def delete(self, path):
+        import os
+
+        os.remove(path)
+
+    def rename(self, src, dst):
+        import os
+
+        if not self.rename_works or os.path.exists(dst):
+            return False
+        os.rename(src, dst)
+        return True
+
+
+def test_the_production_pointer_is_replaced_by_a_temporary_file_and_a_rename(load_script, tmp_path):
+    import os
+
+    train = load_script("loop_train")
+    run_dir = f"{tmp_path}/_ml_loop/runs/r/"
+    store = _Store()
+    assert train.read_pointer(store, run_dir) is None
+    assert train.model_path(run_dir, 3) == f"{tmp_path}/_ml_loop/runs/r/model/v3/"
+
+    first = {"model_version": "v2", "path": train.model_path(run_dir, 2), "trained_iteration": 2}
+    train.rewrite_pointer(store, run_dir, first)
+    assert train.read_pointer(store, run_dir) == first
+    second = {"model_version": "v5", "path": train.model_path(run_dir, 5), "trained_iteration": 5}
+    train.rewrite_pointer(store, run_dir, second)
+    assert train.read_pointer(store, run_dir) == second
+    # The temporary file is gone and nothing else sits beside the pointer.
+    assert os.listdir(f"{tmp_path}/_ml_loop/runs/r/model") == ["production.json"]
+
+
+def test_a_pointer_that_cannot_be_moved_into_place_fails_the_app(load_script, tmp_path):
+    train, common = load_script("loop_train"), load_script("loop_common")
+    with pytest.raises(common.LoopContractError, match="was not moved to"):
+        train.rewrite_pointer(
+            _Store(rename_works=False), f"{tmp_path}/run/", {"model_version": "v2"}
+        )
+
+
+@pytest.mark.parametrize(
+    "periods",
+    [
+        pytest.param(periods_for(3), id="3-cycles"),
+        pytest.param(periods_for(45), id="45-cycles"),
+        pytest.param(periods_for(5, stalls={2}), id="stalled-at-2"),
+        pytest.param(periods_for(5, stalls={3}), id="stalled-at-3"),
+        pytest.param(periods_for(5, step=2), id="two-months-a-slice"),
+        pytest.param(periods_for(2), id="two-iterations"),
+        pytest.param(periods_for(1), id="one-iteration"),
+    ],
+)
+def test_train_plans_the_months_the_record_measures(load_script, periods):
+    feats = load_script("loop_features")
+    first_trained = None
+    for p in periods:
+        k = p["k"]
+        if k < 2:
+            continue
+        train, evaluate, skip = feats.plan_months(periods, k, LR.BURN_IN_MONTHS)
+        if skip is not None:
+            assert (train, skip) == ([], feats.NO_NEW_MONTH)
+            assert LR.newly_complete(periods, k) == []
+            continue
+        first_trained = first_trained or k
+        assert evaluate == LR.evaluation_month(periods, k)
+        assert LR.newly_complete(periods, k)
+        # Scorable complete months only, at most twelve, ending just before the
+        # evaluation month.
+        assert 1 <= len(train) <= 12
+        assert all(LR.month_index(periods, m) >= LR.BURN_IN_MONTHS for m in train)
+        assert LR.month_index(periods, train[-1]) == LR.month_index(periods, evaluate) - 1
+    # The first iteration that trains is the first the record says has a model.
+    assert first_trained == LR.first_model_iteration(periods)
+
+
+def test_the_first_challenger_trains_on_month_fourteen_and_is_scored_on_fifteen(load_script):
+    feats = load_script("loop_features")
+    periods = periods_for(45)
+    assert feats.plan_months(periods, 2, 14) == (["2022-03"], "2022-04", None)
+    train, evaluate, _ = feats.plan_months(periods, 45, 14)
+    assert (len(train), train[-1], evaluate) == (12, "2025-10", "2025-11")
+    # Iteration 1 has one scorable month and nothing before it to learn from.
+    assert feats.plan_months(periods, 1, 14) == ([], "2022-03", feats.NO_SCORABLE_MONTH)
+
+
+def test_the_decision_event_is_parsed_and_becomes_the_business_model():
+    [event] = LR.parse_loop_lines(f"[loop] {json.dumps(DECISION)}", strict=True)
+    rec = LR.build_iteration(
+        2, [_job("loop-train", seconds=30.456)], [event], {"periods": periods_for(2)}
+    )
+    assert rec["business"] == {
+        "model": {
+            "trained": True,
+            "promoted": True,
+            "reason": "no production model",
+            "ap_challenger": 0.123,
+            "ap_production": None,
+            "version_in_production": "v2",
+            "units": 900,
+            "positives": 30,
+            "censored_units": 4,
+            "train_rows": 850,
+            "sample_fraction": 1.0,
+            "eval_units": 120,
+            "eval_positives": 9,
+        },
+        "ml_only_escalations": 3,
+    }
+    assert rec["stages"]["train"] == {
+        "status": "pass",
+        "seconds": 30.46,
+        "load_class": "business",
+        "reason": None,
+    }
+    # Train is business work: its seconds are in the iteration's business seconds.
+    assert rec["system"]["spark"]["business_seconds"] == 30.46
+
+
+def test_a_decision_without_training_rows_says_nothing_was_trained():
+    nothing = {
+        **DECISION,
+        "promoted": False,
+        "reason": "unknown: no escalations yet, production kept",
+        "ap_challenger": None,
+        "train_rows": 0,
+        "sample_fraction": None,
+        "version_in_production": None,
+    }
+    rec = LR.build_iteration(2, [_job("loop-train")], [nothing], {})
+    model = rec["business"]["model"]
+    assert (model["trained"], model["promoted"], model["version_in_production"]) == (
+        False,
+        False,
+        None,
+    )
+    # A decision that kept production is not a failed stage.
+    assert (rec["status"], rec["stages"]["train"]["status"]) == ("pass", "pass")
+
+
+def test_an_iteration_that_did_not_train_has_no_business_block_and_a_skip_says_why():
+    assert "business" not in LR.build_iteration(1, [_job("loop-tag")], [], {})
+    skip = {"event": "skip", "stage": "train", "k": 3, "reason": "no new complete month"}
+    rec = LR.build_iteration(3, [_job("loop-train")], [skip], {})
+    assert "business" not in rec
+    assert rec["stages"]["train"]["status"] == "skipped"
+    assert rec["stages"]["train"]["reason"] == "no new complete month"
+
+
+@pytest.mark.parametrize(
+    ("k", "promoted", "cell"),
+    [
+        pytest.param(1, None, "-", id="no-model-yet"),
+        pytest.param(2, True, "v2", id="first-promotion"),
+        pytest.param(3, False, "=", id="production-kept"),
+        pytest.param(3, True, "v3", id="promoted-again"),
+    ],
+)
+def test_the_model_column_shows_what_train_did_that_iteration(k, promoted, cell):
+    from lakebench.cli import _loop as loop_cli
+
+    cycle = _cycle(k)
+    if promoted is not None:
+        decision = {**DECISION, "k": k, "promoted": promoted}
+        cycle.loop = _iteration(k=k, events=[*_events(), decision])
+    [header, row] = loop_cli.loop_table_lines([cycle])
+    assert header.split()[-1] == "model"
+    assert row.split()[-1] == cell
+    # The report's table shares the cell.
+    names, rows, _ = LR.loop_table_rows([cycle])
+    assert rows[0][names.index("model")] == cell
+
+
+@pytest.mark.parametrize("scale", [1, 200])
+@pytest.mark.parametrize(
+    ("spark", "image"),
+    [
+        pytest.param({}, None, id="defaults"),
+        pytest.param(
+            {
+                "gold_executors": 7,
+                "gold_executor_cores": 8,
+                "gold_executor_memory": "48g",
+                "gold_executor_scratch": "200Gi",
+                "gold_driver_cores": 6,
+                "gold_driver_memory": "40g",
+            },
+            None,
+            id="gold-stage-keys",
+        ),
+        pytest.param({"executor_scratch": "150Gi", "driver_memory": "12g"}, None, id="global-keys"),
+        pytest.param({}, "apache/spark:3.5.4-python3", id="spark-3"),
+    ],
+)
+def test_a_loop_app_sized_as_gold_finalize_sizes_exactly_as_it_does(spark, image, scale):
+    import dataclasses
+
+    from lakebench.config import LakebenchConfig
+    from lakebench.modules.pipeline_engines.spark import job as job_mod
+    from lakebench.modules.pipeline_engines.spark.job import JobType, SparkJobManager
+    from tests.fixtures.spark_helpers import _mock_k8s
+
+    assert job_mod.LOOP_SIZING_ALIAS
+    cfg = LakebenchConfig(
+        name="t",
+        **({"images": {"spark": image}} if image else {}),
+        platform={
+            "storage": {
+                "s3": {"endpoint": "http://minio:9000", "access_key": "a", "secret_key": "b"},
+                "scratch": {"enabled": True, "storage_class": "px-scratch"},
+            },
+            "compute": {"spark": spark},
+        },
+        workload={"schema": "financial", "datagen": {"scale": scale}, "loop": {}},
+        architecture={
+            "pipeline": {"mode": "loop", "cycles": 3},
+            "catalog": {"type": "hive"},
+        },
+    )
+
+    def sizing(job_type: str) -> dict:
+        profile = job_mod.stage_profile(job_type, cfg)
+        executors = job_mod.get_executor_count(job_type, scale, "financial")
+        requirement = dataclasses.asdict(
+            job_mod._job_requirement(job_type, scale, "financial", cfg)
+        )
+        requirement.pop("job_type")
+        spec = SparkJobManager(cfg, _mock_k8s())._build_manifest(JobType(job_type))["spec"]
+        conf = spec["sparkConf"]
+        return {
+            "stage_profile": profile,
+            "job_profile": job_mod.get_job_profile(job_type, "financial"),
+            "executors": executors,
+            "executor_override": job_mod.executor_override(job_type, cfg),
+            "stage_key_applies": job_mod.stage_key_applies(job_type, cfg),
+            "scratch_override": job_mod.scratch_override(job_type, cfg),
+            "scratch": job_mod.executor_scratch_size(job_type, profile, cfg, scale, executors),
+            "driver": job_mod.effective_driver(job_type, profile, cfg),
+            "requirement": requirement,
+            "manifest_driver": {k: spec["driver"][k] for k in ("cores", "memory")},
+            "manifest_executor": {
+                k: spec["executor"][k] for k in ("instances", "cores", "memory", "memoryOverhead")
+            },
+            "manifest_conf": {
+                k: v
+                for k, v in conf.items()
+                if k.endswith(("warehouse", "sizeLimit"))
+                or k
+                in (
+                    "spark.sql.shuffle.partitions",
+                    "spark.default.parallelism",
+                    "spark.driver.maxResultSize",
+                )
+            },
+        }
+
+    gold = sizing("gold-finalize")
+    for job_type, target in job_mod.LOOP_SIZING_ALIAS.items():
+        assert target == "gold-finalize"
+        assert sizing(job_type) == gold, job_type
+    # The comparison is not vacuous: the alias reaches the gold bucket's
+    # warehouse, and a loop app with a profile of its own sizes differently.
+    warehouse = f"s3a://{cfg.platform.storage.s3.buckets.gold}/warehouse/"
+    assert gold["manifest_conf"]["spark.sql.catalog.lakehouse.warehouse"] == warehouse
+    other = sizing("loop-tag")
+    assert other != gold
+    assert other["manifest_conf"]["spark.sql.catalog.lakehouse.warehouse"] != warehouse
+
+
+def _capped_metrics(*fractions):
+    cycles = [
+        CycleMetrics(
+            cycle_index=i,
+            loop={"k": i + 1, "business": {"model": {"sample_fraction": f}}} if f else {"k": i + 1},
+        )
+        for i, f in enumerate(fractions)
+    ]
+    return types.SimpleNamespace(cycles=cycles)
+
+
+def test_the_row_cap_is_disclosed_with_the_iterations_it_bound():
+    from lakebench.metrics.experiment import _train_cap
+
+    inputs = experiment_inputs(
+        _loop(workload={"schema": "financial", "loop": {"model": {"train_max_rows": 150_000}}})
+    )
+    # Iteration 1 trains nothing, 2 kept everything, 3 and 4 sampled the negatives.
+    got = _train_cap(_capped_metrics(None, 1.0, 0.4, 0.25), inputs)
+    assert got == {"train_max_rows": 150_000, "iterations": [3, 4]}
+
+
+def test_nothing_is_disclosed_when_no_decision_sampled_or_the_run_is_not_a_loop():
+    from lakebench.metrics.experiment import _train_cap, build_experiment
+
+    inputs = experiment_inputs(_loop())
+    assert _train_cap(_capped_metrics(None, 1.0, 1.0), inputs) is None
+    assert _train_cap(_capped_metrics(), inputs) is None
+    assert _train_cap(types.SimpleNamespace(cycles=[]), {}) is None
+    from tests.fixtures import stored_records as sr
+
+    for run_id in sr.record_ids()[:3]:
+        m = sr.load_metrics(run_id)
+        m.experiment = None
+        limits = (build_experiment(m) or {}).get("limits") or {}
+        assert "model_train_cap" not in limits

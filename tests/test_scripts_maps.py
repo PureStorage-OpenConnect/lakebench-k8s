@@ -17,7 +17,11 @@ import pytest
 
 from lakebench import _resources
 from lakebench.modules.pipeline_engines.spark import scripts_maps as sm
-from lakebench.modules.pipeline_engines.spark.job import JobType, SparkJobManager
+from lakebench.modules.pipeline_engines.spark.job import (
+    REFERENCE_SET_JOB_TYPES,
+    JobType,
+    SparkJobManager,
+)
 from tests.fixtures.scripts_maps_helpers import LEGACY, FakeK8s, _cfg
 
 PKG = Path(_resources.__file__).parent
@@ -102,7 +106,7 @@ def test_pod_template_projects_every_role():
     for jt in JobType:
         if sm.MOUNTS_BY_JOB_TYPE[jt] != sm.ROLES:
             continue
-        if jt is JobType.SCORE_FINANCIAL_REFERENCE and schema != "financial":
+        if jt in REFERENCE_SET_JOB_TYPES and schema != "financial":
             continue  # refused without the AML set's reference wheels
         manifest = mgr._build_manifest(jt)
         for side in ("driver", "executor"):
@@ -131,7 +135,7 @@ def test_every_main_file_ships_in_a_mounted_role(schema, fmt):
     }
     mgr = SparkJobManager(cfg, FakeK8s())
     for jt in JobType:
-        if jt is JobType.SCORE_FINANCIAL_REFERENCE and schema != "financial":
+        if jt in REFERENCE_SET_JOB_TYPES and schema != "financial":
             continue  # refused without the AML set's reference wheels
         main = mgr._build_manifest(jt)["spec"]["mainApplicationFile"]
         key = main.removeprefix("local:///opt/spark/scripts/")

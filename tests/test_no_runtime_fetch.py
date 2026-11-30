@@ -25,7 +25,11 @@ from lakebench.config.recipes import RECIPES
 from lakebench.deploy.engine import DeploymentEngine, TemplateRenderer
 from lakebench.deps import manifest as m
 from lakebench.deps.request import egress_hosts
-from lakebench.modules.pipeline_engines.spark.job import JobType, SparkJobManager
+from lakebench.modules.pipeline_engines.spark.job import (
+    REFERENCE_SET_JOB_TYPES,
+    JobType,
+    SparkJobManager,
+)
 from tests.conftest import make_config
 
 FORBIDDEN_KEYS = (
@@ -82,8 +86,8 @@ def _rendered(cfg) -> list[tuple[str, str]]:
     mgr.deps = handle
     financial = cfg.architecture.workload.schema_type.value == "financial"
     for jt in JobType:
-        if jt.value == "score-financial-reference" and not financial:
-            continue  # the reference job needs the AML set's wheels
+        if jt in REFERENCE_SET_JOB_TYPES and not financial:
+            continue  # these jobs need the AML set's wheels
         out.append((jt.value, yaml.safe_dump(mgr._build_manifest(jt))))
     engine = DeploymentEngine(config=cfg, k8s_client=k8s, dry_run=True)
     ctx = {**engine.context, **m.consumer_context(handle)}

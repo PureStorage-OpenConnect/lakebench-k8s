@@ -219,6 +219,8 @@ def world(monkeypatch):
         ctx.collector.current_run.jobs.append(job)
         if name == "loop-tag" and ok:
             ctx.events.extend(_tag_events(int(env["LB_LOOP_ITERATION"]), ctx.cfg))
+        if name == "loop-train" and ok:
+            ctx.events.append(_decision(int(env["LB_LOOP_ITERATION"])))
         return job
 
     monkeypatch.setattr(_loop, "submit_loop_app", submit)
@@ -294,6 +296,29 @@ def _tag_events(k: int, cfg) -> list[dict[str, Any]]:
             "max_ts": f"{2021 + month // 12}-{month % 12 + 1:02d}-09T10:00:00",
         }
     ]
+
+
+def _decision(k: int) -> dict[str, Any]:
+    """What loop-train prints at iteration *k*: the first model is promoted at
+    iteration 2, and production is kept after it."""
+    return {
+        "event": "decision",
+        "stage": "train",
+        "k": k,
+        "promoted": k == 2,
+        "reason": "no production model" if k == 2 else "challenger gained 0.000, under the margin",
+        "ap_challenger": 0.4,
+        "ap_production": None if k == 2 else 0.4,
+        "units": 500,
+        "positives": 20,
+        "censored_units": 1,
+        "train_rows": 450,
+        "sample_fraction": 1.0,
+        "eval_units": 60,
+        "eval_positives": 5,
+        "ml_only_escalations": 0,
+        "version_in_production": "v2",
+    }
 
 
 def _ctx(world, cfg=None, *, n: int = 3) -> _loop.LoopContext:
@@ -958,7 +983,7 @@ def test_the_tag_runs_after_the_gates_with_the_loop_env(world):
         "LB_RUN_ID": f"{RUN_ID}-c1",
         "LB_LOOP_RUN_ID": RUN_ID,
         "LB_LOOP_ITERATION": "1",
-        "LB_LOOP_CONFIG_JSON": "{}",
+        "LB_LOOP_CONFIG_JSON": '{"model":{"train_max_rows":20000000},"seed":7}',
         "LB_LOOP_RUN_DIR": f"s3a://{gold}/_ml_loop/runs/{RUN_ID}/",
         "LB_LOOP_TAG_PREFIX": prefix,
         "LB_LOOP_PERIODS_JSON": "[]",
@@ -1002,7 +1027,7 @@ def test_tag_events_become_the_iterations_periods_months_and_record(world):
     assert second["months"]["new"] == ["2022-04"]
     assert (first["history_rows"], second["history_rows"]) == (16_000, 17_000)
     assert (first["status"], first["reason"]) == ("pass", None)
-    assert list(second["stages"]) == ["datagen", "gold-finalize", "gates", "tag"]
+    assert list(second["stages"]) == ["datagen", "gold-finalize", "gates", "tag", "train"]
     assert second["stages"]["tag"]["status"] == "pass"
     assert second["window"]["start"] == ctx.datagen.datagen_start
     assert second["window"]["end"]
@@ -1028,6 +1053,97 @@ def test_a_tag_that_fails_fails_the_iteration_with_its_reason(world, setting, re
     ctx.collector.current_run.jobs.append(_gold(1))
     ctx.collector.current_run.cycles.append(CycleMetrics(cycle_index=0))
     assert _loop.loop_learning(ctx, 1) == reason
+
+
+# ---------------------------------------------------------------------------
+# Train: after the tag, from the second iteration
+# ---------------------------------------------------------------------------
+
+
+def test_train_runs_after_the_tag_from_the_second_iteration_and_not_the_first(world):
+    ctx = _ctx(world, n=3)
+    assert run_loop(ctx, 3)["stopped_at"] is None
+    apps = [(a[1], a[2]["LB_LOOP_ITERATION"]) for a in _apps(world) if a[1] != "loop-cleanup"]
+    assert apps == [
+        ("loop-tag", "1"),
+        ("loop-tag", "2"),
+        ("loop-train", "2"),
+        ("loop-tag", "3"),
+        ("loop-train", "3"),
+    ]
+    # Train sees the periods of the iteration it trains in: its tag has run.
+    first_train = _apps(world, "loop-train")[0][2]
+    assert [p["k"] for p in json.loads(first_train["LB_LOOP_PERIODS_JSON"])] == [1, 2]
+    assert first_train["LB_RUN_ID"] == f"{RUN_ID}-c2"
+    assert "LB_LOOP_CONFIG_JSON" in first_train
+
+
+def test_train_comes_before_the_investigator_sessions_and_the_period_close(world):
+    ctx = _ctx(world, n=3)
+    assert run_loop(ctx, 3)["stopped_at"] is None
+    seen = [
+        e[1] if e[0] == "app" else e[0]
+        for e in world.calls.events
+        if (e[0] == "app" and e[1] != "loop-cleanup")
+        or e[0] in ("investigate", "maintenance", "storage")
+    ]
+    close = ("investigate", "maintenance", "storage")
+    assert seen == [
+        *("loop-tag", *close),
+        *("loop-tag", "loop-train", *close),
+        *("loop-tag", "loop-train", *close),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("setting", "reason"),
+    [
+        pytest.param({"submit_fail": "loop-train"}, "submit failed: loop-train", id="submit-fails"),
+        pytest.param(
+            {"app_fail": "loop-train"},
+            "loop-train failed: driver exited with code 1",
+            id="app-fails",
+        ),
+    ],
+)
+def test_a_train_that_fails_fails_the_iteration_with_its_reason(world, setting, reason):
+    for key, value in setting.items():
+        setattr(world, key, value)
+    ctx = _ctx(world, n=3)
+    out = run_loop(ctx, 3)
+    assert (out["stopped_at"], out["reason"]) == (2, reason)
+    # The iteration stops where train did: no sessions and no period close
+    # for it, and no third iteration.
+    assert len(world.calls.named("investigate")) == 1
+    assert len(world.calls.named("maintenance")) == 1
+    assert world.calls.deployed == [*range(16), 16]
+    run = ctx.collector.current_run
+    second = run.cycles[1].loop
+    assert second["status"] == ("fail" if "app_fail" in setting else "pass")
+    if "app_fail" in setting:
+        assert second["reason"] == "driver exited with code 1"
+        assert second["stages"]["train"]["status"] == "fail"
+    assert run.to_dict()["loop"]["failed_iteration"] == {"iteration": 2, "reason": reason}
+
+
+def test_the_decision_becomes_the_iterations_model_and_the_table_column(world):
+    ctx = _ctx(world, n=3)
+    assert run_loop(ctx, 3)["stopped_at"] is None
+    cycles = ctx.collector.current_run.cycles
+    assert "business" not in cycles[0].loop
+    assert "train" not in cycles[0].loop["stages"]
+    promoted, kept = (c.loop["business"]["model"] for c in cycles[1:])
+    assert (promoted["trained"], promoted["promoted"], promoted["version_in_production"]) == (
+        True,
+        True,
+        "v2",
+    )
+    assert (kept["promoted"], kept["ap_production"]) == (False, 0.4)
+    assert all(c.loop["stages"]["train"]["load_class"] == "business" for c in cycles[1:])
+    # The decision events of iteration 3 are not iteration 2's.
+    assert [e["k"] for e in ctx.events if e["event"] == "decision"] == [2, 3]
+    lines = _loop.loop_table_lines(cycles)
+    assert [line.split()[-1] for line in lines] == ["model", "-", "v2", "="]
 
 
 class _Manager:
@@ -1180,7 +1296,9 @@ def test_cleanup_runs_after_the_finish_hook_on_a_normal_end(world):
     assert [n for n in names if n[0] == "app"] == [
         ("app", "loop-tag"),
         ("app", "loop-tag"),
+        ("app", "loop-train"),
         ("app", "loop-tag"),
+        ("app", "loop-train"),
         ("app", "loop-cleanup"),
     ]
     flat = [e[0] if e[0] != "app" else e[1] for e in world.calls.events]

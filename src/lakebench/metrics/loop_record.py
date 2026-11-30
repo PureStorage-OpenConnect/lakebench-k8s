@@ -37,7 +37,7 @@ LOOP_SLICES = 60
 HISTORY_SLICES = 16
 
 #: ``[loop]`` events a loop app prints.
-LOOP_EVENTS = ("tag", "period", "skip")
+LOOP_EVENTS = ("tag", "period", "decision", "skip")
 
 #: The first month a customer is scored in: months 0 to 13 only feed the
 #: features of later months.
@@ -50,6 +50,7 @@ JOB_STAGES: dict[str, tuple[str, str]] = {
     "silver-build": ("silver-build", "business"),
     "gold-finalize": ("gold-finalize", "business"),
     "loop-tag": ("tag", "business"),
+    "loop-train": ("train", "business"),
 }
 
 #: Stages in the order an iteration runs them, with their load class. ``datagen``
@@ -61,6 +62,7 @@ STAGE_ORDER: dict[str, str] = {
     "gold-finalize": "business",
     "gates": "measurement",
     "tag": "business",
+    "train": "business",
 }
 
 NO_NEW_MONTH = "no new complete month"
@@ -223,6 +225,37 @@ def first_detect_iteration(periods: Sequence[Mapping[str, Any]]) -> int | None:
 
 
 # -- the iteration record --------------------------------------------------
+
+#: What the ``decision`` event says about the model, beside ``trained``.
+MODEL_FIELDS = (
+    "promoted",
+    "reason",
+    "ap_challenger",
+    "ap_production",
+    "version_in_production",
+    "units",
+    "positives",
+    "censored_units",
+    "train_rows",
+    "sample_fraction",
+    "eval_units",
+    "eval_positives",
+)
+
+
+def _business(events: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+    """The iteration's business block from its ``decision`` event, None when
+    train did not decide (a stage that did not run is absent, not null).
+    ``trained`` says whether a challenger was fitted: a decision made without
+    training rows says why it kept production and trained nothing."""
+    decisions = [e for e in events if e["event"] == "decision"]
+    if not decisions:
+        return None
+    last = decisions[-1]
+    model: dict[str, Any] = {"trained": bool(last.get("train_rows"))}
+    model.update({f: last.get(f) for f in MODEL_FIELDS})
+    model["promoted"] = bool(model["promoted"])
+    return {"model": model, "ml_only_escalations": last.get("ml_only_escalations")}
 
 
 def _stage(status: str, seconds: float | None, load_class: str, reason: str | None) -> dict:
@@ -456,7 +489,7 @@ def build_iteration(
         months = {"new": new, "complete": complete_months(periods, k)}
         if not new:
             months["reason"] = NO_NEW_MONTH
-    return {
+    record = {
         "k": k,
         "months": months,
         "window": sources.get("window"),
@@ -466,6 +499,10 @@ def build_iteration(
         "reason": failing[0]["reason"] if failing else None,
         "system": _system(k, stages, jobs, history_rows, sources),
     }
+    business = _business(events)
+    if business is not None:
+        record["business"] = business
+    return record
 
 
 # -- the run's summary ------------------------------------------------------
@@ -581,9 +618,18 @@ def alerts_by_rule(cycle: Any) -> dict[str, int]:
     return dict(getattr(_gold_job(cycle), "alerts_by_rule", None) or {})
 
 
+def _model_cell(loop: Mapping[str, Any]) -> str | None:
+    """``v<k>`` when the iteration promoted a model, ``=`` when train kept
+    production, None (``-``) when train did not decide."""
+    model = (loop.get("business") or {}).get("model")
+    if not isinstance(model, Mapping):
+        return None
+    return f"v{loop.get('k')}" if model.get("promoted") else "="
+
+
 def _table_cells(cycle: Any) -> tuple[list[str | None], list[str | None]]:
     """The cells of one iteration's row: the headline columns, then the
-    business ones. None prints as ``-``. ML and model are not measured yet."""
+    business ones. None prints as ``-``. ML is not measured yet."""
     loop = cycle.loop or {}
     system = loop.get("system") or {}
     norm = system.get("normalised") or {}
@@ -614,7 +660,7 @@ def _table_cells(cycle: Any) -> tuple[list[str | None], list[str | None]]:
         None,
         _fmt(escalated, "d"),
         _fmt(pending, "d"),
-        None,
+        _model_cell(loop),
     ]
     return headline, business
 
