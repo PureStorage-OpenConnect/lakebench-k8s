@@ -3706,12 +3706,17 @@ class MetricsCollector:
             job_type=job_type,
         )
 
-        # Parse JOB METRICS section
-        metrics_match = re.search(
-            r"=== JOB METRICS: (\S+) ===(.*?)={40}",
-            logs,
-            re.DOTALL,
-        )
+        # Parse JOB METRICS section. A stage can print other blocks before its
+        # own (the loop silver stage runs the continuous merge first), so the
+        # block named after the stage wins; with none, the first block is used.
+        block_re = re.compile(r"=== JOB METRICS: (\S+) ===(.*?)={40}", re.DOTALL)
+        metrics_match = None
+        for candidate in block_re.finditer(logs):
+            if metrics_match is None:
+                metrics_match = candidate
+            if candidate.group(1) == job_type:
+                metrics_match = candidate
+                break
 
         if metrics_match:
             metrics_section = metrics_match.group(2)

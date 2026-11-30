@@ -127,6 +127,36 @@ class TestMetricsStorage:
         if "W8_dormant_reactivation" in alerts:
             assert metrics.rule_elapsed_s["W8_dormant_reactivation"] == 10.5
 
+    @staticmethod
+    def _block(name, input_rows, output_rows, elapsed):
+        return (
+            f"[lb] 2026-11-30T10:00:00 - === JOB METRICS: {name} ===\n"
+            "[lb] 2026-11-30T10:00:00 - input_size_gb: 0.000\n"
+            f"[lb] 2026-11-30T10:00:00 - input_rows: {input_rows}\n"
+            f"[lb] 2026-11-30T10:00:00 - output_rows: {output_rows}\n"
+            f"[lb] 2026-11-30T10:00:00 - elapsed_seconds: {elapsed}\n"
+            f"[lb] 2026-11-30T10:00:00 - {'=' * 60}\n"
+        )
+
+    def test_parse_reads_block_named_after_the_stage(self):
+        logs = (
+            self._block("silver-stream-kyc-refresh", 0, 0, 1.0)
+            + self._block("silver-stream-dim-merge", 11, 12, 2.0)
+            + self._block("silver-stream-statements", 21, 22, 3.0)
+            + self._block("silver-build", 93353639, 93353639, 456.5)
+        )
+        metrics = MetricsCollector().parse_driver_logs(logs, "silver-build")
+        assert metrics.input_rows == 93353639
+        assert metrics.output_rows == 93353639
+        assert metrics.elapsed_seconds == 456.5
+
+    def test_parse_falls_back_to_first_block_when_no_name_matches(self):
+        logs = self._block("other-stage", 7, 8, 9.0)
+        metrics = MetricsCollector().parse_driver_logs(logs, "silver-build")
+        assert metrics.input_rows == 7
+        assert metrics.output_rows == 8
+        assert metrics.elapsed_seconds == 9.0
+
 
 class TestStreamingLogParsing:
     """Tests for streaming driver log parsing."""
