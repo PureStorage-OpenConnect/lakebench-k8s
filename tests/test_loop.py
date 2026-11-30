@@ -735,7 +735,7 @@ def test_normalisation_leaves_out_datagen_the_measurement_stages_and_the_loop_pr
     storage = system["storage"]
     assert storage["loop_storage_bytes"] == 5e9
     assert storage["tags_live"] == 2
-    assert storage["label"] == "full-copy retention under rebuild-per-period"
+    assert storage["label"] == "silver appended, gold rebuilt per period"
     assert storage["layers"]["silver"]["current_bytes"] == 2 * GIB
 
 

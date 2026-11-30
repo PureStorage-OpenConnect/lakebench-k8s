@@ -71,9 +71,10 @@ NO_NEW_MONTH = "no new complete month"
 #: which it leaves out of every layer (``metrics/storage_multiple.py``).
 ML_LOOP_EXCLUDED = "ML loop (<gold>/_ml_loop/)"
 
-#: What the retained snapshots of a loop cost, and why: the pipeline rewrites
-#: silver in full each iteration, so a tag pins a whole copy.
-STORAGE_LABEL = "full-copy retention under rebuild-per-period"
+#: What the retained snapshots of a loop cost, and why: silver takes each
+#: iteration's new slices as an append, so a tag pins about a month of silver;
+#: gold is rebuilt each period.
+STORAGE_LABEL = "silver appended, gold rebuilt per period"
 
 #: Bytes in a GB as the repository counts them (GiB).
 GIB = 1024**3

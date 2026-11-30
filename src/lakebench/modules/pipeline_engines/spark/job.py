@@ -2488,6 +2488,12 @@ class SparkJobManager:
                 JobType.GOLD_REFRESH: "gold_refresh_financial.py",
             }
             script_map.update(_financial_scripts)
+            from lakebench.config.schema import PipelineMode
+
+            if cfg.architecture.pipeline.mode == PipelineMode.LOOP:
+                # A loop iteration appends its new slices to silver instead
+                # of rebuilding it from all of bronze.
+                script_map[JobType.SILVER_BUILD] = "loop_silver_financial.py"
         elif table_format == "delta":
             script_map.update(
                 {
@@ -3580,6 +3586,18 @@ class SparkJobManager:
         # Multi-cycle batch env vars (e.g. LB_SILVER_INCREMENTAL=true)
         if cycle_env:
             env.extend({"name": k, "value": v} for k, v in cycle_env.items())
+
+        # The loop's silver stage reads its own slices: the iteration comes
+        # from the run id the stage loop sets for it.
+        from lakebench.config.schema import PipelineMode
+
+        if job_type == JobType.SILVER_BUILD and cfg.architecture.pipeline.mode == PipelineMode.LOOP:
+            from lakebench.cli._loop import silver_env_for
+
+            env.extend(
+                {"name": k, "value": v}
+                for k, v in silver_env_for((cycle_env or {}).get("LB_RUN_ID")).items()
+            )
 
         return env
 

@@ -24,6 +24,7 @@ import csv
 import io
 import json
 import logging
+import re
 import time
 import types
 from collections.abc import Callable
@@ -92,6 +93,32 @@ PERIOD_SOURCES = ("investigators", "maintenance", "reproduce", "storage", "platf
 def slices_for(k: int) -> list[int]:
     """The slices iteration *k* (1-based) deploys."""
     return list(range(HISTORY_SLICES)) if k == 1 else [HISTORY_SLICES - 2 + k]
+
+
+def silver_env(run_id: str, k: int) -> dict[str, str]:
+    """What the loop's silver stage reads of its place in the run: the run id
+    without the iteration suffix, the iteration and the slices it reads."""
+    return {
+        "LB_LOOP_RUN_ID": run_id,
+        "LB_LOOP_ITERATION": str(k),
+        "LB_LOOP_SLICES": ",".join(str(s) for s in slices_for(k)),
+    }
+
+
+_ITERATION_SUFFIX = re.compile(r"^(?P<run>.+)-c(?P<k>[1-9][0-9]*)$")
+
+
+def silver_env_for(stage_run_id: str | None) -> dict[str, str]:
+    """:func:`silver_env` of the ``<run>-c<k>`` run id every stage of iteration
+    *k* carries as ``LB_RUN_ID``. Raises ValueError when the id has no
+    iteration suffix."""
+    match = _ITERATION_SUFFIX.match(stage_run_id or "")
+    if match is None:
+        raise ValueError(
+            f"the loop's silver stage needs the run id of an iteration (<run>-c<k>), "
+            f"got {stage_run_id!r}: no iteration"
+        )
+    return silver_env(match["run"], int(match["k"]))
 
 
 @dataclass

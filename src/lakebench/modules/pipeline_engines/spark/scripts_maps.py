@@ -144,6 +144,7 @@ SCRIPT_MAPS: dict[str, tuple[ScriptSource, ...]] = {
         "bronze_ingest_financial.py",
         "silver_stream_financial.py",
         "gold_refresh_financial.py",
+        "loop_silver_financial.py",
         "loop_tag.py",
         "loop_train.py",
         "loop_cleanup.py",
