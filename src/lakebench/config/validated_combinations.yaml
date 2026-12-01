@@ -99,3 +99,15 @@ validated:
     spark: "4.1"
     table_format_version: 1.12.0
     runs: [20261125-010152-e620ee]
+  - workload: financial
+    recipe: hive-iceberg-spark-trino
+    mode: loop
+    spark: "4.1"
+    table_format_version: 1.12.0
+    runs: [20261201-140619-49b68e]
+  - workload: financial
+    recipe: polaris-iceberg-spark-trino
+    mode: loop
+    spark: "4.1"
+    table_format_version: 1.12.0
+    runs: [20261201-152132-56fc3e]
