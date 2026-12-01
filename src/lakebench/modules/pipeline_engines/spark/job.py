@@ -196,9 +196,12 @@ _JOB_PROFILES["loop-cleanup"] = dict(_LOOP_APP_PROFILE)
 
 #: Loop apps whose work is another job's, sized as that job: they take its
 #: profile, stage key, overrides, scratch and warehouse, so a loop app never
-#: runs at a size its deployment was not sized for. Model training reads and
-#: sorts the same tables gold-finalize does.
-LOOP_SIZING_ALIAS: dict[str, str] = {"loop-train": "gold-finalize"}
+#: runs at a size its deployment was not sized for. Model training and scoring
+#: read and sort the same tables gold-finalize does.
+LOOP_SIZING_ALIAS: dict[str, str] = {
+    "loop-ml-detect": "gold-finalize",
+    "loop-train": "gold-finalize",
+}
 
 
 def _sized_as(job_type: str) -> str:
@@ -1880,9 +1883,10 @@ class JobType(Enum):
     # W4/W8 precision work) must be validated against before it ships.
     SCORE_FINANCIAL_REFERENCE = "score-financial-reference"
 
-    # Loop mode's own Spark apps: tag the tables of an iteration, train a
-    # model on the analyst decisions so far, and drop the tags at the run's
-    # end.
+    # Loop mode's own Spark apps: score the month's customers with the model
+    # in production, tag the tables of an iteration, train a model on the
+    # analyst decisions so far, and drop the tags at the run's end.
+    LOOP_ML_DETECT = "loop-ml-detect"
     LOOP_TAG = "loop-tag"
     LOOP_TRAIN = "loop-train"
     LOOP_CLEANUP = "loop-cleanup"
@@ -1926,12 +1930,14 @@ def _deps_ready_init(cfg: LakebenchConfig, deps: Any) -> dict[str, Any]:
 # the deployment's dependency set into REFERENCE_PY_DEPS_DIR.
 REFERENCE_SET_JOB_TYPES: tuple[JobType, ...] = (
     JobType.SCORE_FINANCIAL_REFERENCE,
+    JobType.LOOP_ML_DETECT,
     JobType.LOOP_TRAIN,
 )
 
 # The loop's own apps; they set the executor storage-byte schemes themselves
 # when the exporter that normally sets them is off.
 LOOP_JOB_TYPES: tuple[JobType, ...] = (
+    JobType.LOOP_ML_DETECT,
     JobType.LOOP_TAG,
     JobType.LOOP_TRAIN,
     JobType.LOOP_CLEANUP,
@@ -2512,6 +2518,7 @@ class SparkJobManager:
         script_map.setdefault(JobType.SCORE_FINANCIAL_REFERENCE, "score_financial_reference.py")
         # The loop's apps are financial-only too, and run on any config the
         # manifest is built for.
+        script_map.setdefault(JobType.LOOP_ML_DETECT, "loop_ml_detect.py")
         script_map.setdefault(JobType.LOOP_TAG, "loop_tag.py")
         script_map.setdefault(JobType.LOOP_TRAIN, "loop_train.py")
         script_map.setdefault(JobType.LOOP_CLEANUP, "loop_cleanup.py")
@@ -2971,8 +2978,8 @@ class SparkJobManager:
             spark_conf[key] = jmx_exporter.SPARK_CONF[key]
 
         # The reference detector trains on the driver only, and the loop's
-        # training needs numpy on the driver for MLlib's vectors; executors do
-        # not need the packages. Driver-side only.
+        # training and scoring need numpy on the driver for MLlib's vectors;
+        # executors do not need the packages. Driver-side only.
         if job_type in REFERENCE_SET_JOB_TYPES:
             # The frozen scorer reads its packages from /opt/lb-pydeps. They
             # are installed from the deployment's set, hash-checked against

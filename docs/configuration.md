@@ -761,6 +761,7 @@ Advanced workload overrides. Most users should leave these at defaults and contr
 | `workload.tm_operations.counterparty_scenarios` | list | `["W1_connected_components", "W3_round_tripping", "W4_risk_propagation", "W17_layering_chain"]` | advanced | Scenarios declared to alert on counterparties as well as customers (graph overlays). An alert on a non-customer from any other scenario fails an invariant |
 | `workload.loop.seed` | integer | `7` | advanced | Seed of the loop's hash-based selections and of the model it trains |
 | `workload.loop.model.train_max_rows` | integer | `20000000` | advanced | Most rows a challenger trains on. Training keeps every alert the analysts escalated and samples the rest to fit; the record states the fraction kept when the cap binds |
+| `workload.loop.ml_alerts.share_of_rule_alerts` | number | `0.03` | advanced | Model alerts raised each month, as a share of that month's rule alerts. They go to customers no rule alerted that month, highest score first; 0 scores customers and raises none |
 
 ### Architecture -- Benchmark
 

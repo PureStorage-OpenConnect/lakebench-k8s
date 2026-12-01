@@ -109,6 +109,31 @@ REFUSALS = [
         "depth",
         id="unknown-model-key",
     ),
+    pytest.param(
+        {
+            "workload": {
+                "schema": "financial",
+                "loop": {"ml_alerts": {"share_of_rule_alerts": -0.01}},
+            }
+        },
+        "greater than or equal to 0",
+        id="alert-share-negative",
+    ),
+    pytest.param(
+        {
+            "workload": {
+                "schema": "financial",
+                "loop": {"ml_alerts": {"share_of_rule_alerts": 0.51}},
+            }
+        },
+        "less than or equal to 0.5",
+        id="alert-share-above-bound",
+    ),
+    pytest.param(
+        {"workload": {"schema": "financial", "loop": {"ml_alerts": {"share": 0.1}}}},
+        "share",
+        id="unknown-alert-key",
+    ),
 ]
 
 
@@ -141,11 +166,14 @@ def test_loop_config_with_defaults_loads(cycles):
     [
         {"seed": 0, "model": {"train_max_rows": 100_000}},
         {"seed": 2**31, "model": {"train_max_rows": 200_000_000}},
+        {"ml_alerts": {"share_of_rule_alerts": 0}},
+        {"ml_alerts": {"share_of_rule_alerts": 0.5}},
     ],
 )
-def test_loop_seed_and_row_cap_accept_their_bounds(loop):
+def test_loop_seed_row_cap_and_alert_share_accept_their_bounds(loop):
     cfg = _loop(workload={"schema": "financial", "loop": loop})
-    assert cfg.architecture.workload.loop.model_dump() == loop
+    dumped = cfg.architecture.workload.loop.model_dump()
+    assert {key: dumped[key] for key in loop} == loop
 
 
 def test_loop_seed_and_row_cap_have_one_default_everywhere(load_script, monkeypatch):
@@ -1578,3 +1606,172 @@ def test_nothing_is_disclosed_when_no_decision_sampled_or_the_run_is_not_a_loop(
         m.experiment = None
         limits = (build_experiment(m) or {}).get("limits") or {}
         assert "model_train_cap" not in limits
+
+
+# -- model alerts: the settings, the count, and the months a model scores ------
+
+
+def test_the_alert_share_and_seed_have_one_default_everywhere(load_script):
+    default = LoopConfig()
+    alerts = load_script("loop_alerts")
+    assert default.ml_alerts.share_of_rule_alerts == alerts.DEFAULT_SHARE == 0.03
+    assert default.seed == alerts.DEFAULT_SEED == 7
+    assert alerts.settings({}) == (0.03, 7)
+    assert alerts.settings(None) == (0.03, 7)
+    custom = LoopConfig(seed=11, ml_alerts={"share_of_rule_alerts": 0.25})
+    assert alerts.settings(custom.model_dump(mode="json")) == (0.25, 11)
+
+
+@pytest.mark.parametrize(
+    ("share", "rule_alerts", "expected"),
+    [
+        pytest.param(0.03, 1000, 30, id="three-percent"),
+        pytest.param(0.03, 50, 2, id="one-and-a-half-rounds-up"),
+        pytest.param(0.03, 49, 1, id="one-point-four-seven-rounds-down"),
+        pytest.param(0.03, 10, 0, id="under-half-is-none"),
+        pytest.param(0.1, 25, 3, id="two-and-a-half-rounds-up"),
+        pytest.param(0.5, 3, 2, id="half-of-three"),
+        pytest.param(0, 100_000, 0, id="share-zero-scores-and-alerts-nothing"),
+        pytest.param(0.03, 0, 0, id="no-rule-alerts"),
+    ],
+)
+def test_a_months_model_alerts_are_the_share_of_its_rule_alerts_rounded_half_up(
+    load_script, share, rule_alerts, expected
+):
+    assert load_script("loop_alerts").alert_count(share, rule_alerts) == expected
+
+
+@pytest.mark.parametrize(
+    ("month", "bounds"),
+    [
+        ("2022-03", ("2022-03-01", "2022-04-01")),
+        ("2021-12", ("2021-12-01", "2022-01-01")),
+        ("2024-02", ("2024-02-01", "2024-03-01")),
+    ],
+)
+def test_a_month_runs_from_its_first_day_to_the_next_months(load_script, month, bounds):
+    assert load_script("loop_alerts").month_bounds(month) == bounds
+
+
+def test_the_scorer_takes_the_months_the_record_calls_newly_complete(load_script):
+    """For every iteration the app's months are the record's newly complete
+    months at or after the burn-in, whatever the slice mass did to the calendar."""
+    detect = load_script("loop_ml_detect")
+    for stalls in ((), (4,), (4, 5)):
+        periods = periods_for(9, stalls=stalls)
+        for k in range(3, 10):
+            months, skip = detect.months_to_score(
+                periods[: k - 1], k, periods[k - 1]["max_ts"], LR.BURN_IN_MONTHS
+            )
+            record = LR.newly_complete(periods, k)
+            assert months == [m for m in record if LR.month_index(periods, m) >= 14]
+            assert skip == (None if months else "no new complete month"), (stalls, k)
+            assert months or not record
+
+
+def test_the_scorer_skips_with_a_reason_when_no_scorable_month_completed(load_script):
+    detect = load_script("loop_ml_detect")
+    # The corpus is only twelve months old: complete months, none past the burn-in.
+    periods = periods_for(4, start=12)
+    months, skip = detect.months_to_score(periods[:2], 3, periods[2]["max_ts"], 14)
+    assert (months, skip) == ([], "no scorable month")
+    # The newest transaction stayed in the month the last iteration ended in.
+    months, skip = detect.months_to_score(periods[:2], 3, "2022-01-20T00:00:00", 14)
+    assert (months, skip) == ([], "no new complete month")
+
+
+def test_the_first_iteration_that_scores_is_the_first_after_a_promotion():
+    from lakebench.cli import _loop as loop_cli
+
+    assert loop_cli.FIRST_DETECT_ITERATION == loop_cli.FIRST_TRAIN_ITERATION + 1 == 3
+    # The record agrees for the spec's usual start: iteration 3 scores month 15.
+    assert LR.first_detect_iteration(periods_for(5)) == 3
+
+
+# -- model alerts in the iteration record and the loop table --------------------
+
+
+def _gold_job(by_rule, *, ok=True):
+    return types.SimpleNamespace(
+        job_type="gold-finalize",
+        success=ok,
+        elapsed_seconds=90.0,
+        error_message=None,
+        alerts_by_rule=by_rule,
+    )
+
+
+def test_the_business_block_carries_the_alerts_per_rule_with_the_model_alerts_among_them():
+    by_rule = {"W1_connected_components": 40, "W2_structuring": 20, "ML1_model": 2}
+    rec = LR.build_iteration(3, [_gold_job(by_rule)], [], {})
+    assert rec["business"] == {"alerts": by_rule}
+    assert rec["business"]["alerts"]["ML1_model"] == 2
+    # With the train stage's decision the block also holds the model.
+    decision = {**DECISION, "k": 3}
+    rec = LR.build_iteration(3, [_gold_job(by_rule), _job("loop-train")], [decision], {})
+    assert set(rec["business"]) == {"alerts", "model", "ml_only_escalations"}
+    assert rec["business"]["alerts"] == by_rule
+
+
+@pytest.mark.parametrize("by_rule", [None, {}])
+def test_no_per_rule_counts_leave_the_alerts_out_not_zero(by_rule):
+    rec = LR.build_iteration(1, [_gold_job(by_rule)], [], {})
+    assert "business" not in rec
+
+
+def test_ml_detect_is_a_business_stage_between_silver_and_gold():
+    jobs = [
+        _job("gold-finalize", seconds=90),
+        _job("loop-ml-detect", seconds=12.34),
+        _job("silver-build", seconds=40),
+    ]
+    rec = LR.build_iteration(3, jobs, [], {})
+    assert list(rec["stages"]) == ["silver-build", "ml-detect", "gold-finalize"]
+    assert rec["stages"]["ml-detect"] == {
+        "status": "pass",
+        "seconds": 12.34,
+        "load_class": "business",
+        "reason": None,
+    }
+    assert rec["system"]["spark"]["business_seconds"] == 40 + 12.34 + 90
+
+
+@pytest.mark.parametrize("reason", ["no production model", "no new complete month"])
+def test_a_scorer_that_skipped_says_why_and_is_not_a_failure(reason):
+    skip = {"event": "skip", "stage": "ml-detect", "k": 3, "reason": reason}
+    rec = LR.build_iteration(3, [_job("loop-ml-detect"), _gold_job({"W1": 1})], [skip], {})
+    assert rec["stages"]["ml-detect"]["status"] == "skipped"
+    assert rec["stages"]["ml-detect"]["reason"] == reason
+    assert rec["status"] == "pass"
+
+
+def _cycle_with_alerts(k, by_rule):
+    from lakebench.metrics.collector import JobMetrics
+
+    gold = JobMetrics(
+        job_name="lakebench-gold-finalize",
+        job_type="gold-finalize",
+        start_time=utc_now(),
+        end_time=utc_now(),
+        elapsed_seconds=90.0,
+        success=True,
+        alerts_by_rule=by_rule,
+    )
+    return CycleMetrics(cycle_index=k - 1, jobs=[gold], loop=_iteration(k=k, events=_events()))
+
+
+def test_the_loop_table_shows_the_model_alerts_and_a_dash_for_an_iteration_without():
+    from lakebench.cli import _loop as loop_cli
+
+    cycles = [
+        _cycle_with_alerts(2, {"W1": 40, "W2": 20}),
+        _cycle_with_alerts(3, {"W1": 40, "W2": 20, "ML1_model": 2}),
+    ]
+    header, without, scored = loop_cli.loop_table_lines(cycles)
+    columns = header.split("|")[1].split()
+    assert columns[:2] == ["alerts", "ML"]
+    assert without.split("|")[1].split()[:2] == ["60", "-"]
+    # Alerts counts every rule, the model's included; ML is its own share of them.
+    assert scored.split("|")[1].split()[:2] == ["62", "2"]
+    names, rows, _ = LR.loop_table_rows(cycles)
+    assert [r[names.index("ML")] for r in rows] == ["-", "2"]

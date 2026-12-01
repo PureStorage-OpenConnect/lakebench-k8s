@@ -27,6 +27,11 @@ from hashlib import sha256
 LOOP_NAMESPACE = "loops"
 LOOP_ROOT = "_ml_loop"
 
+#: The loop table the ML detect app writes, one score per customer and month,
+#: and the name gold-finalize is handed it by (``namespace.table``).
+ML_SCORES = "ml_scores"
+ML_SCORES_TABLE = f"{LOOP_NAMESPACE}.{ML_SCORES}"
+
 #: Days of transactions the loop's own jobs read before a month: the longest
 #: feature window (395 days) plus the 14 days a feature looks back.
 LOOKBACK_DAYS = 410

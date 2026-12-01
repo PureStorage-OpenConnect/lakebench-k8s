@@ -107,6 +107,8 @@ def world(monkeypatch):
         # A loop app (by job type value) whose submit fails, or that ends failed.
         submit_fail=None,
         app_fail=None,
+        # The reason the ML detect app prints a skip event for (None: it scores).
+        ml_skip=None,
         inflight=[],
         # Period close: payments the reproduce read returns, an investigator
         # record (None: sessions not requested), and a seam that raises.
@@ -221,6 +223,15 @@ def world(monkeypatch):
             ctx.events.extend(_tag_events(int(env["LB_LOOP_ITERATION"]), ctx.cfg))
         if name == "loop-train" and ok:
             ctx.events.append(_decision(int(env["LB_LOOP_ITERATION"])))
+        if name == "loop-ml-detect" and ok and state.ml_skip:
+            ctx.events.append(
+                {
+                    "event": "skip",
+                    "stage": "ml-detect",
+                    "k": int(env["LB_LOOP_ITERATION"]),
+                    "reason": state.ml_skip,
+                }
+            )
         return job
 
     monkeypatch.setattr(_loop, "submit_loop_app", submit)
@@ -820,6 +831,7 @@ def _recorders(monkeypatch, stop_at: int | None = None, *, end_hook: bool = True
         seen.append(("loop_end", interrupted))
 
     monkeypatch.setattr(_loop, "loop_datagen", datagen)
+    monkeypatch.setattr(_loop, "loop_inbound", lambda ctx, k: {})
     monkeypatch.setattr(_loop, "loop_learning", learning)
     monkeypatch.setattr(_loop, "loop_finish", finish)
     if end_hook:
@@ -912,6 +924,73 @@ def test_a_loop_run_calls_the_finish_hook_after_the_last_iteration_only(tmp_path
     assert len(rec["cycles"]) == 3
 
 
+def _inbound_recorder(monkeypatch, results):
+    """Replace ``loop_inbound`` with a recorder answering from *results*
+    (iteration to its return value, ``{}`` for any other)."""
+    asked: list[int] = []
+
+    def inbound(ctx, k):
+        asked.append(k)
+        return results.get(k, {})
+
+    monkeypatch.setattr(_loop, "loop_inbound", inbound)
+    return asked
+
+
+def _gold_envs(rec):
+    return [set(env) for job_type, env, _ in rec.submits if job_type == "gold-finalize"]
+
+
+def test_gold_finalize_gets_the_scores_env_only_when_the_scorer_scored(tmp_path, monkeypatch):
+    from tests.harness import run_harness as H
+
+    _recorders(monkeypatch)
+    scored = {
+        "LB_LOOP_ML_ALERTS": "loops.ml_scores",
+        "LB_LOOP_ITERATION": "3",
+        "LB_LOOP_RUN_ID": "run",
+        "LB_LOOP_CONFIG_JSON": "{}",
+    }
+    # Iterations 1 and 2 have no model, so nothing; iteration 3 scored.
+    asked = _inbound_recorder(monkeypatch, {3: scored})
+    result, rec = H.invoke_scenario(_loop_scenario(), tmp_path, monkeypatch)
+    assert result.exit_code == 0, result.output
+    assert asked == [1, 2, 3]
+    envs = _gold_envs(rec)
+    assert len(envs) == 3
+    assert [("LB_LOOP_ML_ALERTS" in env) for env in envs] == [False, False, True]
+    assert set(scored) <= envs[2]
+    # Other stages never get it, and the hook is asked once per iteration.
+    others = [env for job_type, env, _ in rec.submits if job_type != "gold-finalize"]
+    assert others and not any("LB_LOOP_ML_ALERTS" in env for env in others)
+
+
+def test_a_scorer_that_skipped_adds_nothing_to_gold_finalize(tmp_path, monkeypatch):
+    from tests.harness import run_harness as H
+
+    _recorders(monkeypatch)
+    _inbound_recorder(monkeypatch, {})
+    result, rec = H.invoke_scenario(_loop_scenario(), tmp_path, monkeypatch)
+    assert result.exit_code == 0, result.output
+    assert not any("LB_LOOP_ML_ALERTS" in env for env in _gold_envs(rec))
+
+
+def test_a_scorer_that_fails_fails_the_iteration_before_gold_finalize_runs(tmp_path, monkeypatch):
+    from tests.harness import run_harness as H
+
+    seen = _recorders(monkeypatch, end_hook=False)
+    _inbound_recorder(monkeypatch, {2: "loop-ml-detect failed: boom"})
+    result, rec = H.invoke_scenario(_loop_scenario(), tmp_path, monkeypatch)
+    assert result.exit_code == ExitCode.FAILED, result.output
+    assert len(_gold_envs(rec)) == 1  # iteration 2's gold-finalize never ran
+    assert [e for e in seen if e[0] == "loop_learning"] == [("loop_learning", 1)]
+    saved = H.saved_record(tmp_path)
+    assert saved["loop"] == {
+        "status": "fail",
+        "failed_iteration": {"iteration": 2, "reason": "loop-ml-detect failed: boom"},
+    }
+
+
 def test_a_stage_that_fails_inside_an_iteration_fails_the_loop_with_the_stage(world):
     """The stage loop exits on a failed stage without calling a hook; the
     loop block still names the iteration and the stage."""
@@ -983,7 +1062,9 @@ def test_the_tag_runs_after_the_gates_with_the_loop_env(world):
         "LB_RUN_ID": f"{RUN_ID}-c1",
         "LB_LOOP_RUN_ID": RUN_ID,
         "LB_LOOP_ITERATION": "1",
-        "LB_LOOP_CONFIG_JSON": '{"model":{"train_max_rows":20000000},"seed":7}',
+        "LB_LOOP_CONFIG_JSON": (
+            '{"ml_alerts":{"share_of_rule_alerts":0.03},"model":{"train_max_rows":20000000},"seed":7}'
+        ),
         "LB_LOOP_RUN_DIR": f"s3a://{gold}/_ml_loop/runs/{RUN_ID}/",
         "LB_LOOP_TAG_PREFIX": prefix,
         "LB_LOOP_PERIODS_JSON": "[]",
@@ -1281,6 +1362,127 @@ def test_a_loop_app_that_ends_failed_is_a_failed_job_with_the_drivers_reason(
     )
     assert ("finished", "SparkApplication", "lakebench-loop-tag") not in world.calls.events
     assert world.inflight[-1] == (None, None)
+
+
+# ---------------------------------------------------------------------------
+# ML detect: between silver and gold-finalize, from the third iteration
+# ---------------------------------------------------------------------------
+
+
+def _periods_before(ctx, k: int) -> None:
+    """The periods the tag stages of iterations 1 to k - 1 left."""
+    ctx.periods = [
+        {key: e[key] for key in ("k", "min_ts", "max_ts")}
+        for i in range(1, k)
+        for e in _tag_events(i, ctx.cfg)
+        if e["event"] == "period"
+    ]
+
+
+@pytest.mark.parametrize("k", [1, 2])
+def test_ml_detect_waits_for_a_model_and_submits_nothing_before_the_third_iteration(world, k):
+    ctx = _ctx(world, n=4)
+    assert _loop.loop_inbound(ctx, k) == {}
+    assert _apps(world) == [] and ctx.inbound_jobs == []
+
+
+def test_ml_detect_runs_with_the_periods_so_far_and_hands_gold_finalize_its_scores(world):
+    ctx = _ctx(world, n=4)
+    _periods_before(ctx, 3)
+    got = _loop.loop_inbound(ctx, 3)
+    [(_, name, env)] = _apps(world)
+    assert name == "loop-ml-detect"
+    assert env["LB_RUN_ID"] == f"{RUN_ID}-c3"
+    assert [p["k"] for p in json.loads(env["LB_LOOP_PERIODS_JSON"])] == [1, 2]
+    assert got == {
+        "LB_LOOP_ML_ALERTS": "loops.ml_scores",
+        "LB_LOOP_CONFIG_JSON": env["LB_LOOP_CONFIG_JSON"],
+        "LB_LOOP_ITERATION": "3",
+        "LB_LOOP_RUN_ID": RUN_ID,
+    }
+    assert [j.job_type for j in ctx.inbound_jobs] == ["loop-ml-detect"]
+
+
+def test_a_scorer_with_no_model_gives_gold_finalize_no_scores_env(world):
+    world.ml_skip = "no production model"
+    ctx = _ctx(world, n=4)
+    _periods_before(ctx, 3)
+    assert _loop.loop_inbound(ctx, 3) == {}
+    assert len(_apps(world, "loop-ml-detect")) == 1
+
+
+@pytest.mark.parametrize("reason", ["no new complete month", "no scorable month"])
+def test_a_scorer_that_found_nothing_new_still_hands_gold_finalize_the_scores(world, reason):
+    """Gold-finalize deletes other runs' alerts, so an iteration that scored no
+    new month must still derive the earlier months' model alerts again."""
+    world.ml_skip = reason
+    ctx = _ctx(world, n=4)
+    _periods_before(ctx, 4)
+    got = _loop.loop_inbound(ctx, 4)
+    assert got["LB_LOOP_ML_ALERTS"] == "loops.ml_scores"
+    assert got["LB_LOOP_ITERATION"] == "4" and got["LB_LOOP_RUN_ID"] == RUN_ID
+    assert len(_apps(world, "loop-ml-detect")) == 1
+
+
+@pytest.mark.parametrize(
+    ("setting", "reason"),
+    [
+        pytest.param(
+            {"submit_fail": "loop-ml-detect"},
+            "submit failed: loop-ml-detect",
+            id="submit-fails",
+        ),
+        pytest.param(
+            {"app_fail": "loop-ml-detect"},
+            "loop-ml-detect failed: driver exited with code 1",
+            id="app-fails",
+        ),
+    ],
+)
+def test_a_scorer_that_fails_fails_the_iteration_with_its_reason(world, setting, reason):
+    for key, value in setting.items():
+        setattr(world, key, value)
+    ctx = _ctx(world, n=4)
+    _periods_before(ctx, 3)
+    assert _loop.loop_inbound(ctx, 3) == reason
+
+
+def test_the_scorer_lands_on_the_iterations_record_between_silver_and_gold(world):
+    ctx = _ctx(world, n=4)
+    run = ctx.collector.current_run
+    for k in (1, 2):
+        run.jobs.append(_gold(k))
+        run.cycles.append(CycleMetrics(cycle_index=k - 1, jobs=[run.jobs[-1]]))
+        assert _loop.loop_learning(ctx, k) is None
+    assert _loop.loop_inbound(ctx, 3) != {}
+    # The stage loop records the gold job, then the cycle; the hook adds the scorer.
+    run.jobs.append(_gold(3, alerts={"W1_structuring": 90, "ML1_model": 3}))
+    run.cycles.append(CycleMetrics(cycle_index=2, jobs=[run.jobs[-1]]))
+    assert _loop.loop_learning(ctx, 3) is None
+    rec = run.cycles[2].loop
+    assert list(rec["stages"])[:3] == ["datagen", "ml-detect", "gold-finalize"]
+    assert rec["stages"]["ml-detect"]["status"] == "pass"
+    assert rec["business"]["alerts"] == {"W1_structuring": 90, "ML1_model": 3}
+    assert ctx.inbound_jobs == []
+    # Iteration 2 had no scorer, so it has no such stage.
+    assert "ml-detect" not in run.cycles[1].loop["stages"]
+
+
+def test_a_skipped_scorer_is_a_skipped_stage_and_the_iteration_passes(world):
+    world.ml_skip = "no production model"
+    ctx = _ctx(world, n=4)
+    run = ctx.collector.current_run
+    for k in (1, 2):
+        run.jobs.append(_gold(k))
+        run.cycles.append(CycleMetrics(cycle_index=k - 1, jobs=[run.jobs[-1]]))
+        assert _loop.loop_learning(ctx, k) is None
+    assert _loop.loop_inbound(ctx, 3) == {}
+    run.jobs.append(_gold(3))
+    run.cycles.append(CycleMetrics(cycle_index=2, jobs=[run.jobs[-1]]))
+    assert _loop.loop_learning(ctx, 3) is None
+    stage = run.cycles[2].loop["stages"]["ml-detect"]
+    assert (stage["status"], stage["reason"]) == ("skipped", "no production model")
+    assert run.cycles[2].loop["status"] == "pass"
 
 
 # ---------------------------------------------------------------------------

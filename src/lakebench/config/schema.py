@@ -2204,6 +2204,21 @@ class LoopModelConfig(ConfigModel):
     )
 
 
+class LoopMlAlertsConfig(ConfigModel):
+    """The alerts the loop's model raises."""
+
+    share_of_rule_alerts: float = Field(
+        default=0.03,
+        ge=0,
+        le=0.5,
+        description=(
+            "Model alerts raised each month, as a share of that month's rule alerts. "
+            "They go to customers no rule alerted that month, highest score first; "
+            "0 scores customers and raises none"
+        ),
+    )
+
+
 class LoopConfig(ConfigModel):
     """Loop mode settings, written as `workload.loop` (accepted only when
     `pipeline.mode` is `loop`).
@@ -2220,6 +2235,8 @@ class LoopConfig(ConfigModel):
     )
     model: LoopModelConfig = Field(default_factory=LoopModelConfig)
     """The model the loop trains and promotes."""
+    ml_alerts: LoopMlAlertsConfig = Field(default_factory=LoopMlAlertsConfig)
+    """The alerts the promoted model raises."""
 
 
 class WorkloadConfig(ConfigModel):

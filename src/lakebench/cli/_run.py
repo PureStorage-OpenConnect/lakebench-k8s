@@ -2721,6 +2721,7 @@ def _run_once(
                 loop_end,
                 loop_failed,
                 loop_finish,
+                loop_inbound,
                 loop_learning,
             )
 
@@ -2891,6 +2892,16 @@ def _run_once(
                 stage_env = dict(cycle_env)
                 if force_rebuild and job_type == JobType.SILVER_BUILD:
                     stage_env["LB_FORCE_REBUILD"] = "1"
+                if _run_mode == "loop" and job_type == JobType.GOLD_FINALIZE:
+                    # The loop scores the new months before gold-finalize,
+                    # which raises the model's alerts from the scores.
+                    _stage = "loop ml-detect"
+                    _inbound = loop_inbound(_loop_ctx, cycle_idx + 1)
+                    if isinstance(_inbound, str):
+                        pipeline_success = False
+                        _pipeline_exit_code = loop_failed(_loop_ctx, cycle_idx + 1, _inbound)
+                        raise typer.Exit(_pipeline_exit_code)
+                    stage_env.update(_inbound)
 
                 # Submit job
                 _stage = stage_name

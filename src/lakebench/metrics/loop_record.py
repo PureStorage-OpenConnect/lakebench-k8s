@@ -48,6 +48,7 @@ BURN_IN_MONTHS = 14
 JOB_STAGES: dict[str, tuple[str, str]] = {
     "bronze-verify": ("bronze-verify", "business"),
     "silver-build": ("silver-build", "business"),
+    "loop-ml-detect": ("ml-detect", "business"),
     "gold-finalize": ("gold-finalize", "business"),
     "loop-tag": ("tag", "business"),
     "loop-train": ("train", "business"),
@@ -59,6 +60,7 @@ STAGE_ORDER: dict[str, str] = {
     "datagen": "business",
     "bronze-verify": "business",
     "silver-build": "business",
+    "ml-detect": "business",
     "gold-finalize": "business",
     "gates": "measurement",
     "tag": "business",
@@ -66,6 +68,9 @@ STAGE_ORDER: dict[str, str] = {
 }
 
 NO_NEW_MONTH = "no new complete month"
+
+#: The rule id of the model's alerts in a gold-finalize job's per-rule counts.
+ML_RULE = "ML1_model"
 
 #: The storage measurement's label for the bytes under ``<gold>/_ml_loop/``,
 #: which it leaves out of every layer (``metrics/storage_multiple.py``).
@@ -244,19 +249,32 @@ MODEL_FIELDS = (
 )
 
 
-def _business(events: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
-    """The iteration's business block from its ``decision`` event, None when
-    train did not decide (a stage that did not run is absent, not null).
-    ``trained`` says whether a challenger was fitted: a decision made without
-    training rows says why it kept production and trained nothing."""
+def _business(
+    events: Sequence[Mapping[str, Any]], jobs: Sequence[Any] = ()
+) -> dict[str, Any] | None:
+    """The iteration's business block, None when it has nothing to say (a stage
+    that did not run is absent, not null).
+
+    ``alerts`` is what gold-finalize raised per rule, the model's ``ML1_model``
+    alerts among them when the iteration scored; it is there when the job's log
+    gave per-rule counts. ``model`` and ``ml_only_escalations`` come from the
+    train stage's ``decision`` event; ``trained`` says whether a challenger was
+    fitted: a decision made without training rows says why it kept production
+    and trained nothing."""
+    business: dict[str, Any] = {}
+    gold = next((j for j in jobs if getattr(j, "job_type", "") == "gold-finalize"), None)
+    by_rule = getattr(gold, "alerts_by_rule", None)
+    if by_rule:
+        business["alerts"] = dict(by_rule)
     decisions = [e for e in events if e["event"] == "decision"]
-    if not decisions:
-        return None
-    last = decisions[-1]
-    model: dict[str, Any] = {"trained": bool(last.get("train_rows"))}
-    model.update({f: last.get(f) for f in MODEL_FIELDS})
-    model["promoted"] = bool(model["promoted"])
-    return {"model": model, "ml_only_escalations": last.get("ml_only_escalations")}
+    if decisions:
+        last = decisions[-1]
+        model: dict[str, Any] = {"trained": bool(last.get("train_rows"))}
+        model.update({f: last.get(f) for f in MODEL_FIELDS})
+        model["promoted"] = bool(model["promoted"])
+        business["model"] = model
+        business["ml_only_escalations"] = last.get("ml_only_escalations")
+    return business or None
 
 
 def _stage(status: str, seconds: float | None, load_class: str, reason: str | None) -> dict:
@@ -500,7 +518,7 @@ def build_iteration(
         "reason": failing[0]["reason"] if failing else None,
         "system": _system(k, stages, jobs, history_rows, sources),
     }
-    business = _business(events)
+    business = _business(events, jobs)
     if business is not None:
         record["business"] = business
     return record
@@ -630,7 +648,8 @@ def _model_cell(loop: Mapping[str, Any]) -> str | None:
 
 def _table_cells(cycle: Any) -> tuple[list[str | None], list[str | None]]:
     """The cells of one iteration's row: the headline columns, then the
-    business ones. None prints as ``-``. ML is not measured yet."""
+    business ones. None prints as ``-``; ML is ``-`` for an iteration that
+    raised no model alert."""
     loop = cycle.loop or {}
     system = loop.get("system") or {}
     norm = system.get("normalised") or {}
@@ -658,7 +677,7 @@ def _table_cells(cycle: Any) -> tuple[list[str | None], list[str | None]]:
     pending = dispositions.get("pending_l1", 0) if isinstance(dispositions, dict) else None
     business = [
         _fmt(sum(by_rule.values()) if by_rule else None, "d"),
-        None,
+        _fmt(by_rule.get(ML_RULE), "d"),
         _fmt(escalated, "d"),
         _fmt(pending, "d"),
         _model_cell(loop),

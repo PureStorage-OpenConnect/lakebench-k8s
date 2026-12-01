@@ -188,6 +188,40 @@ def test_a_loop_run_is_judged_on_rule_skips_as_a_batch_run_is(skip, passes) -> N
     assert V.EXPECTED_SKIPS[("financial", "loop")] == V.EXPECTED_SKIPS[("financial", "batch")]
 
 
+def _with_model_alerts(rec: dict, mode: str, count: int | None) -> dict:
+    """*rec* as a *mode* run whose gold-finalize also raised *count* ML1_model
+    alerts (none when None)."""
+    rec["pipeline_benchmark"]["pipeline_mode"] = mode
+    if count is not None:
+        _job(rec, "gold-finalize")["alerts_by_rule"]["ML1_model"] = count
+    return rec
+
+
+@pytest.mark.parametrize("count", [None, 0, 12])
+def test_a_loop_run_passes_with_or_without_model_alerts(count) -> None:
+    """The model's alerts are allowed in a loop run and never required: an
+    iteration with none (no model yet, no new month) is not a missing rule."""
+    rec = _with_model_alerts(sr.load_record(AML_BATCH), "loop", count)
+    v = V.verdict_from_record(rec)
+    assert v.gates["aml_rules"] == "PASS", v.reasons
+    assert not any("ML1_model" in r for r in v.reasons)
+
+
+def test_model_alerts_are_outside_the_expected_rules_of_a_batch_run() -> None:
+    rec = _with_model_alerts(sr.load_record(AML_BATCH), "batch", 12)
+    v = V.verdict_from_record(rec)
+    assert v.gates["aml_rules"] == "FAIL"
+    assert any("rules outside the expected set ran: ML1_model" in r for r in v.reasons)
+
+
+def test_a_loop_run_still_fails_a_missing_expected_rule_beside_model_alerts() -> None:
+    rec = _with_model_alerts(sr.load_record(AML_BATCH), "loop", 12)
+    del _job(rec, "gold-finalize")["alerts_by_rule"]["W6_pep_counterparty"]
+    v = V.verdict_from_record(rec)
+    assert v.gates["aml_rules"] == "FAIL"
+    assert any("expected rules did not run: W6_pep_counterparty" in r for r in v.reasons)
+
+
 def test_expected_rule_missing_fails() -> None:
     """A rule that neither ran nor was skipped (left out of the job's
     per-rule counts) fails: nothing was silently skipped."""

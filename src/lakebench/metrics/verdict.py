@@ -886,7 +886,8 @@ def _aml_rules_gate(metrics: PipelineMetrics) -> _GateResult:
     ran and by the sum of ``alerts_by_rule`` otherwise; a skip that is not
     in ``EXPECTED_SKIPS`` with its reason fails; with per-rule counts
     recorded, a rule of ``RULE_TARGETS`` that neither ran nor was an allowed
-    skip fails, and so does a rule outside it. With no per-rule counts the
+    skip fails, and so does a rule outside it; a loop run also allows the
+    model's ML1_model alerts and never requires them. With no per-rule counts the
     rule set is not measured: a warning, as the CLI says. A ``run --stage
     gold-finalize`` record is judged the same way; another single stage
     runs no detection. Continuous judges the status of the scored tick
@@ -903,7 +904,7 @@ def _aml_rules_gate(metrics: PipelineMetrics) -> _GateResult:
     an earlier failure (``NOT_SCORED_RUN_FAILED``, ``NOT_SCORED_ENDED_EARLY``)
     adds no reason. A record with no ``financial_scoring`` is not judged on it.
     """
-    from lakebench.benchmark.aml_queries import RULE_TARGETS
+    from lakebench.benchmark.aml_queries import LOOP_RULE_TARGETS, RULE_TARGETS
 
     res = _GateResult()
     if getattr(metrics, "stage_only", None) not in (None, "gold-finalize"):
@@ -911,6 +912,9 @@ def _aml_rules_gate(metrics: PipelineMetrics) -> _GateResult:
     mode = "continuous" if _is_sustained(metrics) else "loop" if _is_loop(metrics) else "batch"
     allowed = EXPECTED_SKIPS.get(("financial", mode), {})
     expected = set(RULE_TARGETS)
+    # The model's alerts are allowed in a loop run, never required: whether any
+    # were due is the ML detect stage's contract.
+    allowed_extra = set(LOOP_RULE_TARGETS) if mode == "loop" else set()
     if mode == "continuous":
         expected -= continuous_excluded_rules(metrics)
     gold_jobs = [j for j in metrics.jobs if j.job_type == "gold-finalize"]
@@ -938,7 +942,7 @@ def _aml_rules_gate(metrics: PipelineMetrics) -> _GateResult:
         elif "cap" in str(why):
             # An allowed skip on a Lakebench cap: the run passes, labelled.
             res.qualifiers.setdefault(RULE_CAPS, {})[rule] = str(why)
-    outside = sorted(executed - expected)
+    outside = sorted(executed - expected - allowed_extra)
     if outside:
         res.reasons.append(f"rules outside the expected set ran: {', '.join(outside)}")
     if mode == "continuous":

@@ -86,6 +86,13 @@ DEFAULT_SEED = 7
 #: left a complete month to learn from.
 FIRST_TRAIN_ITERATION = 2
 
+#: The first iteration that can score with a model: the one after the first
+#: trains.
+FIRST_DETECT_ITERATION = FIRST_TRAIN_ITERATION + 1
+
+#: The reason the scorer prints when no model has been promoted yet.
+NO_PRODUCTION_MODEL = "no production model"
+
 #: The sources the period close adds to an iteration's record.
 PERIOD_SOURCES = ("investigators", "maintenance", "reproduce", "storage", "platform")
 
@@ -169,6 +176,9 @@ class LoopContext:
     #: What the current iteration measured so far, by the name its record
     #: gives it (``gates``, ``window_end``, the :data:`PERIOD_SOURCES`).
     sources: dict[str, Any] = field(default_factory=dict)
+    #: The jobs :func:`loop_inbound` ran before the iteration's cycle record
+    #: existed; :func:`loop_learning` moves them onto it.
+    inbound_jobs: list[JobMetrics] = field(default_factory=list)
 
 
 def loop_datagen(ctx: LoopContext, k: int) -> str | None:
@@ -425,6 +435,49 @@ def _gold_jobs(ctx: LoopContext) -> list[Any]:
     return [jm for jm in jobs if getattr(jm, "job_type", "") == "gold-finalize"]
 
 
+def loop_inbound(ctx: LoopContext, k: int) -> dict[str, str] | str:
+    """The ML detect stage of iteration *k*, between silver and gold-finalize,
+    from the first iteration that has a model. The app scores the customers of
+    the months that just became complete with the model in production.
+
+    Returns the environment gold-finalize is submitted with, or the reason the
+    iteration fails (a string). The environment is empty before the first
+    model: before the third iteration, or when the app skipped for want of a
+    production model (no scores can exist yet). Otherwise it names the scores
+    table and the loop's place and settings, so gold-finalize raises the
+    model's alerts after the rules'. That includes an iteration whose scorer
+    skipped for want of a new or scorable month: gold-finalize deletes other
+    runs' alerts, so the months scored earlier must be derived again.
+
+    The app's job record is kept on the context until :func:`loop_learning`,
+    when the iteration's cycle record exists to hold it."""
+    from lakebench.spark.scripts.loop_common import ML_SCORES_TABLE
+
+    if k < FIRST_DETECT_ITERATION:
+        return {}
+    env = loop_env(ctx, k)
+    job = submit_loop_app(ctx, JobType.LOOP_ML_DETECT, env)
+    if isinstance(job, str):
+        return job
+    ctx.inbound_jobs.append(job)
+    if not job.success:
+        return f"{job.job_type} failed: {job.error_message}"
+    skipped = [
+        e
+        for e in ctx.events
+        if e.get("k") == k and e.get("event") == "skip" and e.get("stage") == "ml-detect"
+    ]
+    if skipped and skipped[-1].get("reason") == NO_PRODUCTION_MODEL:
+        print_info(f"No model alerts this iteration: {NO_PRODUCTION_MODEL}")
+        return {}
+    return {
+        "LB_LOOP_ML_ALERTS": ML_SCORES_TABLE,
+        "LB_LOOP_CONFIG_JSON": env["LB_LOOP_CONFIG_JSON"],
+        "LB_LOOP_ITERATION": env["LB_LOOP_ITERATION"],
+        "LB_LOOP_RUN_ID": env["LB_LOOP_RUN_ID"],
+    }
+
+
 def loop_learning(ctx: LoopContext, k: int) -> str | None:
     """The learning half of iteration *k*, after its stages: the gates, the tag
     stage, model training from the second iteration, then the investigator
@@ -441,6 +494,10 @@ def loop_learning(ctx: LoopContext, k: int) -> str | None:
     when training did. The iteration's record (``cycles[k].loop``) is written
     whichever way it ends."""
     ctx.sources = {}
+    run = ctx.collector.current_run
+    if ctx.inbound_jobs and len(run.cycles) >= k:
+        run.cycles[k - 1].jobs.extend(ctx.inbound_jobs)
+    ctx.inbound_jobs = []
     gold_jobs = _gold_jobs(ctx)
     if len(gold_jobs) < k:
         return f"gold-finalize left no job record for iteration {k}"
