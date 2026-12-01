@@ -78,8 +78,8 @@ ML_LOOP_EXCLUDED = "ML loop (<gold>/_ml_loop/)"
 
 #: What the retained snapshots of a loop cost, and why: silver takes each
 #: iteration's new slices as an append, so a tag pins about a month of silver;
-#: gold is rebuilt each period.
-STORAGE_LABEL = "silver appended, gold rebuilt per period"
+#: gold detects incrementally and rewrites part of its tables each period.
+STORAGE_LABEL = "silver appended, gold rewritten in part per period"
 
 #: Bytes in a GB as the repository counts them (GiB).
 GIB = 1024**3

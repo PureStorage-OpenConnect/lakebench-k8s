@@ -237,4 +237,4 @@ def test_one_stream_id_per_run_and_a_safe_sql_literal(load_script):
 
 
 def test_the_storage_label_says_silver_is_appended():
-    assert LR.STORAGE_LABEL == "silver appended, gold rebuilt per period"
+    assert LR.STORAGE_LABEL == "silver appended, gold rewritten in part per period"
