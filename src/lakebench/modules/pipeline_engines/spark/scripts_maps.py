@@ -132,9 +132,10 @@ SCRIPT_MAPS: dict[str, tuple[ScriptSource, ...]] = {
         # flat because the Spark image has no lakebench install.
         _src("aml/rule_meta.py"),
         # The loop's shared helpers, the features its training scores with,
-        # the model alerts gold-finalize writes, and the one expire statement
+        # the model alerts gold-finalize writes, the incremental engine its
+        # gold stage carries across iterations, and the one expire statement
         # the loop's cleanup runs, which ships flat for the same reason.
-        *_scripts("loop_common.py", "loop_features.py", "loop_alerts.py"),
+        *_scripts("loop_common.py", "loop_features.py", "loop_alerts.py", "loop_incremental.py"),
         _src("modules/table_formats/iceberg/maintenance.py"),
     ),
     "aml-jobs": _scripts(
@@ -145,6 +146,7 @@ SCRIPT_MAPS: dict[str, tuple[ScriptSource, ...]] = {
         "silver_stream_financial.py",
         "gold_refresh_financial.py",
         "loop_silver_financial.py",
+        "loop_gold_financial.py",
         "loop_ml_detect.py",
         "loop_tag.py",
         "loop_train.py",

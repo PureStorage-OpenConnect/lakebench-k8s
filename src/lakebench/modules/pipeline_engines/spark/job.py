@@ -2498,8 +2498,10 @@ class SparkJobManager:
 
             if cfg.architecture.pipeline.mode == PipelineMode.LOOP:
                 # A loop iteration appends its new slices to silver instead
-                # of rebuilding it from all of bronze.
+                # of rebuilding it from all of bronze, and detects only what
+                # the new month can change.
                 script_map[JobType.SILVER_BUILD] = "loop_silver_financial.py"
+                script_map[JobType.GOLD_FINALIZE] = "loop_gold_financial.py"
         elif table_format == "delta":
             script_map.update(
                 {

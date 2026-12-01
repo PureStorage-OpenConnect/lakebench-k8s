@@ -61,11 +61,10 @@ def test_silver_build_runs_the_script_of_its_mode(mode, script):
     ("job_type", "script"),
     [
         pytest.param(JobType.BRONZE_VERIFY, "bronze_verify_financial.py", id="bronze-verify"),
-        pytest.param(JobType.GOLD_FINALIZE, "gold_finalize_financial.py", id="gold-finalize"),
         pytest.param(JobType.SILVER_STREAM, "silver_stream_financial.py", id="silver-stream"),
     ],
 )
-def test_loop_changes_the_script_of_silver_build_only(job_type, script):
+def test_loop_changes_the_scripts_of_silver_and_gold_only(job_type, script):
     spec = _manifest("loop", job_type, {"LB_RUN_ID": f"{RUN}-c1"})
     assert spec["mainApplicationFile"] == f"local:///opt/spark/scripts/{script}"
 
