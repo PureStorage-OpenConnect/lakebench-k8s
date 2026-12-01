@@ -363,7 +363,7 @@ architecture:
       catalog_name: lakehouse
 
   pipeline:
-    mode: batch                       # batch | continuous
+    mode: batch                       # batch | continuous | loop (AML only: one pass per month, 3-45 cycles)
 
     # Iterative batch cycles. Runs N batch iterations where cycle 1
     # is full overwrite and cycles 2-N are incremental append/merge. Simulates

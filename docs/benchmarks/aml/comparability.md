@@ -55,7 +55,7 @@ Also:
 - Differing execution conditions or dependency pinsets
   ([7.2](execution-rules.md#72-permitted-tuning-still-publishable)) leave the
   pair comparable but not like-for-like.
-- Batch and continuous runs are never comparable (mode is a Workload key).
+- Batch and continuous runs are never comparable (mode is a Workload key). A loop run compares only with a loop run ([4.6](loop.md#46-loop-mode)).
 - A batch run whose TM layer did not run (8 queries) is not comparable with
   one where it ran (12), because the query sets differ.
 - Older records: see

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [1.8.0] - Unreleased
 
+### Added
+
+- **Loop mode (`pipeline.mode: loop`, AML only) shows what happens to a platform as a bank runs month after month.** A run starts from 16 months of history and adds one month per iteration (`cycles` 3 to 45): silver appends the month, gold detects only what the month can change, a model is trained from the second iteration on the analysts' decisions and promoted when it beats production, and from the third it raises alerts on customers no rule alerted. The record and report carry per-iteration curves (business seconds per million rows, investigator latency, maintenance seconds and metadata bytes per GB) and the CLI prints a loop table; one benchmark runs after the last iteration, and each iteration's tags are dropped at the end. It needs a Hive or Polaris Iceberg recipe on Spark and Trino and compares only with other loop runs. See `examples/aml-loop.yaml` and [AML spec 4.6](docs/benchmarks/aml/loop.md).
+
 ### Breaking
 
 - **A continuous AML gold tick's `probe` phase no longer scans silver.transactions, so it is seconds instead of growing with the corpus; compare probe and tick totals with new runs only.** The newest ingest time detection saw (data freshness) is taken from the rows each tick already reads for its position and carried across ticks, with the same value as before. On a 7-day run the probe had reached 6,054 s of a 7,038 s tick.

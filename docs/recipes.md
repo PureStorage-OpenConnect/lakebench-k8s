@@ -122,17 +122,18 @@ Every recipe deploys PostgreSQL (the catalog backend) and Spark RBAC.
 
 ## Pipeline Modes and Support States
 
-The pipeline mode, `batch` or `continuous`, sets how data flows:
+The pipeline mode, `batch`, `continuous` or `loop`, sets how data flows:
 
 | Mode | Stages |
 |---|---|
 | `batch` | bronze-verify, silver-build, gold-finalize, then the benchmark. The default. |
 | `continuous` | bronze-ingest, silver-stream and gold-refresh run concurrently over a corpus that keeps arriving, for `architecture.pipeline.continuous.run_duration`. |
+| `loop` | The AML workload only: the batch stages once per month over a corpus that grows, then one benchmark. See [AML spec 4.6](benchmarks/aml/loop.md#46-loop-mode). |
 
 ```yaml
 architecture:
   pipeline:
-    mode: continuous   # or batch
+    mode: continuous   # or batch, or loop (AML only)
 ```
 
 - `lakebench run <config> --continuous` runs one config in continuous mode

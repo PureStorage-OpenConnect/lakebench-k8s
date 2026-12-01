@@ -1,6 +1,6 @@
 # AML benchmark: pipeline
 
-See also: rules in [4.2](rules.md#42-detection-rules).
+See also: rules in [4.2](rules.md#42-detection-rules); loop mode (`pipeline.mode: loop`, one pipeline pass per month of a growing corpus) in [4.6](loop.md#46-loop-mode).
 
 ## 4.1 Batch mode
 

@@ -8,6 +8,7 @@ Spark runs the medallion pipeline in every recipe ([Recipes](recipes.md)). Lakeb
 
 - **Batch mode:** `bronze-verify`, `silver-build`, `gold-finalize` run one after another.
 - **Continuous mode:** `bronze-ingest`, `silver-stream`, `gold-refresh` run at the same time as structured streaming jobs with configurable trigger intervals.
+- **Loop mode (AML):** each iteration runs `bronze-verify`, `silver-build`, `loop-ml-detect`, `gold-finalize`, `loop-tag` and `loop-train` one after another, and `loop-cleanup` once at the end ([AML spec 4.6](benchmarks/aml/loop.md#46-loop-mode)).
 
 ### Script ConfigMaps
 
@@ -160,6 +161,17 @@ The built-in profiles set per-executor sizing proven at 1TB+ scale. Smaller valu
 | `gold-refresh` | 4 | 32g | 8g | 100Gi | 8g |
 
 Financial overrides: `bronze-ingest` runs 4 cores, 8g memory and 8g overhead per executor; all three jobs get different executor counts ([Auto-Scaling](#auto-scaling)); base partitions are 80 for `silver-stream` and 96 for `gold-refresh`. Per-executor cores, memory and scratch for `silver-stream` and `gold-refresh` are unchanged.
+
+### Loop-mode jobs
+
+| Job | Sized as | Does |
+|---|---|---|
+| `loop-ml-detect` | `gold-finalize` | scores the customers of the months that just became complete |
+| `loop-train` | `gold-finalize` | fits a challenger on the analysts' decisions and promotes it if it is better |
+| `loop-tag` | its own profile | pins silver and gold at the iteration's snapshots |
+| `loop-cleanup` | its own profile | drops the run's tags, expires what only they held and deletes the run's scratch |
+
+`loop-ml-detect` and `loop-train` take `gold-finalize`'s profile, executor count, overrides and scratch. `loop-tag` and `loop-cleanup` read table metadata and drop refs, so each runs a 4g driver and two executors of 2 cores, 4g memory and 2g overhead on a 20Gi scratch PVC, at every scale. In a loop run `silver-build` and `gold-finalize` run the loop's own scripts, with the batch profiles.
 
 ## Auto-Scaling
 
