@@ -168,6 +168,7 @@ def _check(spark, warehouse):
     import loop_common
     import loop_features
     import loop_train
+    from pyspark.sql import functions as F
 
     from lakebench.metrics import loop_record
 
@@ -301,6 +302,39 @@ def _check(spark, warehouse):
         "lakehouse.gold.alert_dispositions"
     ).append()
     _tag(spark, tag3, pipeline)
+
+    # -- the windows reach only the months wanted ------------------------------------
+    # Over an eighteen-month corpus, the features of one late month, and of a
+    # few contiguous ones, are exactly what the windows over the whole corpus
+    # give those months.
+    all_txns, all_ents = loop_features.silver_projection(
+        spark.table("lakehouse.silver.transactions"), spark.table("lakehouse.silver.entities")
+    )
+    whole = af.entity_features(
+        all_txns, all_ents, af.MonthWindows(2021, 1, 18, loop_features.unit_of_scoring())
+    )
+
+    def index_of(label):
+        return loop_features.month_number(label) - loop_features.month_number("2021-01")
+
+    for subset in (["2022-05"], ["2022-04", "2022-05"], ["2022-03", "2022-04", "2022-05"]):
+        bounded = loop_features.feature_frame(
+            spark, subset, first_month="2021-01", newest_month="2022-06", tag=None
+        )
+        got = keyed(bounded, index_of)
+        want = keyed(whole.where(F.col("month").isin([index_of(m) for m in subset])), lambda m: m)
+        assert got and got.keys() == want.keys(), (subset, len(got), len(want))
+        assert got == want, subset
+    for months, newest in ((["2022-02"], "2022-06"), (["2022-06"], "2022-06")):
+        try:
+            loop_features.feature_frame(
+                spark, months, first_month="2021-01", newest_month=newest, tag=None
+            )
+        except loop_common.LoopContractError as e:
+            assert months[0] in str(e), e
+        else:
+            raise AssertionError(f"{months} was not refused")
+
     env3 = {**base, "LB_LOOP_ITERATION": "3", "LB_LOOP_PERIODS_JSON": json.dumps(PERIODS)}
     [event] = loop_record.parse_loop_lines(_run(loop_train, env3), strict=True)
     assert (event["units"], event["positives"], event["censored_units"]) == (119, 30, 1)

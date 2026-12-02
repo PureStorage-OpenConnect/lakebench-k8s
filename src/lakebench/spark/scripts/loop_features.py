@@ -7,9 +7,11 @@ unit) fed from silver, with three differences that keep it a loop job:
 
 * it reads silver at a tag (training) or at the head (scoring), and only the
   lookback before the first month asked for, not the whole history;
-* the month windows are built from the corpus's first and newest months, never
-  from the transactions it was handed, because a lookback-limited frame would
-  shift every month index and apply the burn-in to the wrong month;
+* the month windows are anchored at the corpus's first month, never at the
+  transactions it was handed, because a lookback-limited frame would shift
+  every month index and apply the burn-in to the wrong month; they reach only
+  from the first month asked for to the last, so the work per customer follows
+  the months wanted and not the age of the corpus;
 * it needs neither ``silver.accounts`` nor the bronze account master, which
   ``aml_features.silver_frames`` reads for the planted-answer id map.
 
@@ -67,6 +69,32 @@ def plan_months(periods, k, burn_in, train_months=TRAIN_MONTHS):
     if not train:
         return [], month_label(evaluate), NO_SCORABLE_MONTH
     return train, month_label(evaluate), None
+
+
+def month_bounds(months, first_month, newest_month, burn_in):
+    """``(wanted, n_months, first_scored)``: the month indexes of *months*
+    (``YYYY-MM`` labels, 0 = *first_month*), one past the last of them, and
+    the first of them.
+
+    The windows built from these score exactly the months from the first to
+    the last wanted, at the indexes the whole corpus would give them. Every
+    month must be scorable (at or after index *burn_in*) and complete (before
+    *newest_month*, which is partial), so the bound never widens or shifts
+    what is scored.
+    """
+    check(months, "no months to build features for")
+    first = month_number(first_month)
+    wanted = [month_number(m) - first for m in months]
+    newest = month_number(newest_month) - first
+    check(
+        min(wanted) >= burn_in,
+        f"{min(months)} is before the first scorable month {month_label(first + burn_in)}",
+    )
+    check(
+        max(wanted) < newest,
+        f"{max(months)} is not before the newest, partial, month {newest_month}",
+    )
+    return wanted, max(wanted) + 1, min(wanted)
 
 
 def unit_of_scoring():
@@ -134,20 +162,24 @@ def feature_frame(spark, months, *, first_month, newest_month, tag=None):
     month's window, read from silver at *tag* or, without one, at the head.
 
     *first_month* is the corpus's first month and *newest_month* the month of
-    its newest transaction (partial); they fix the month indexes the burn-in
-    and the windows use. Nulls, which several features have by construction,
-    become -1.0.
+    its newest transaction (partial); *first_month* fixes the month indexes
+    the burn-in and the windows use. The windows span only the months wanted,
+    from the earliest to the latest, so each customer's features are computed
+    for those months and not for every month since the corpus began; each
+    month's values are the ones a window over the whole corpus gives it. A
+    month before the burn-in, or not before *newest_month*, is refused. Nulls,
+    which several features have by construction, become -1.0.
     """
     import aml_features as af
     from pyspark.sql import functions as F
 
+    unit = unit_of_scoring()
+    wanted, n_months, first_scored = month_bounds(
+        months, first_month, newest_month, int(unit["burn_in_months"])
+    )
     first = month_number(first_month)
-    check(months, "no months to build features for")
     windows = af.MonthWindows(
-        first // 12,
-        first % 12 + 1,
-        month_number(newest_month) - first + 1,
-        unit_of_scoring(),
+        first // 12, first % 12 + 1, n_months, {**unit, "burn_in_months": first_scored}
     )
 
     def read(name):
@@ -156,7 +188,6 @@ def feature_frame(spark, months, *, first_month, newest_month, tag=None):
 
     history = lookback(read("LB_FINANCIAL_SILVER_TRANSACTIONS"), f"{min(months)}-01")
     txns, entities = silver_projection(history, read("LB_FINANCIAL_SILVER_ENTITIES"))
-    wanted = [month_number(m) - first for m in months]
     names = feature_names()
     total = F.col("month") + F.lit(first)
     label = F.format_string("%04d-%02d", F.floor(total / 12), total % 12 + 1)

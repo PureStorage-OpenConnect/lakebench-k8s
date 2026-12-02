@@ -1387,6 +1387,33 @@ def test_the_first_challenger_trains_on_month_fourteen_and_is_scored_on_fifteen(
     assert feats.plan_months(periods, 1, 14) == ([], "2022-03", feats.NO_SCORABLE_MONTH)
 
 
+def test_feature_windows_are_bounded_to_the_months_wanted(load_script):
+    feats = load_script("loop_features")
+    # Indexes stay those of the whole corpus (0 = 2021-01); the windows start at
+    # the earliest wanted month and end after the latest.
+    assert feats.month_bounds(["2022-05"], "2021-01", "2022-06", 14) == ([16], 17, 16)
+    assert feats.month_bounds(["2022-03", "2022-04", "2022-05"], "2021-01", "2022-06", 14) == (
+        [14, 15, 16],
+        17,
+        14,
+    )
+
+
+@pytest.mark.parametrize(
+    "months, reason",
+    [
+        ([], "no months"),
+        (["2022-02"], "2022-02 is before the first scorable month 2022-03"),
+        (["2022-03", "2022-06"], "2022-06 is not before the newest"),
+        (["2022-07"], "2022-07 is not before the newest"),
+    ],
+)
+def test_feature_months_outside_the_scorable_range_are_refused(load_script, months, reason):
+    feats = load_script("loop_features")
+    with pytest.raises(Exception, match=reason):
+        feats.month_bounds(months, "2021-01", "2022-06", 14)
+
+
 def test_the_decision_event_is_parsed_and_becomes_the_business_model():
     [event] = LR.parse_loop_lines(f"[loop] {json.dumps(DECISION)}", strict=True)
     rec = LR.build_iteration(
