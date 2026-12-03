@@ -822,6 +822,8 @@ class ReportGenerator:
         "silver": "#6366f1",
         "gold": "#eab308",
         "query": "#06b6d4",
+        "ml-detect": "#ec4899",
+        "train": "#10b981",
     }
 
     def _generate_bottleneck_section(self, metrics: PipelineMetrics) -> str:
@@ -1488,8 +1490,10 @@ class ReportGenerator:
     _LOOP_STAGE_COLORS = {
         "bronze-verify": "bronze",
         "silver-build": "silver",
+        "ml-detect": "ml-detect",
         "gold-finalize": "gold",
         "tag": "datagen",
+        "train": "train",
     }
 
     def _generate_loop_section(self, metrics: PipelineMetrics) -> str:

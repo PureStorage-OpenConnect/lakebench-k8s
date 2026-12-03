@@ -512,3 +512,17 @@ def test_a_loop_report_names_the_mode_and_does_not_judge_it_as_batch():
     assert "never reached" not in text
     assert "batch pre-benchmark" not in text
     assert "maintenance runs at the close of each iteration" in text
+
+
+def test_loop_stage_colours_are_distinct_and_all_in_the_legend():
+    from lakebench.reports.generator import ReportGenerator
+
+    keys = ReportGenerator._LOOP_STAGE_COLORS
+    colours = {stage: ReportGenerator._STAGE_COLORS[key] for stage, key in keys.items()}
+    stages = ("bronze-verify", "silver-build", "ml-detect", "gold-finalize", "tag", "train")
+    assert set(colours) == set(stages)
+    assert len(set(colours.values())) == len(stages)
+    html = _render_dict(_loop_record())
+    legend = html[html.index("Business seconds per million history rows, by stage") :]
+    for stage, colour in colours.items():
+        assert f'background: {colour};"></span>{stage}</span>' in legend
