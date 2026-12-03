@@ -137,8 +137,16 @@ The record keeps a series per iteration, and the report draws four curves:
 - `growth` and `slope` in `loop.summary` leave out iteration 1, which carries
   the starting history.
 
-Run-to-run noise is not measured. Read a small move with care, and rerun
-before treating a difference as real.
+Run-to-run noise was measured by repeating the same four-iteration, scale 1
+configuration on one deployment. Between repeats, business seconds moved
+0.5 to 2.9%, maintenance seconds per GB 0.7 to 1.7% and investigator p50 4 to
+9%. Metadata bytes per GB moved 1.7 to 2.7% on Hive. The first iteration of a
+fresh deployment is noisier: investigator p50 moved 28% there. Treat a move
+inside these bands as noise. On Polaris, a rerun on the same deployment keeps
+the previous run's table metadata files under the table location, because
+Polaris refuses PURGE and drops are plain drops. The storage listing counts
+them, so metadata bytes per GB is not comparable across reruns on one Polaris
+deployment.
 
 Short runs hide slow trends. Twelve iterations take history from 16 to 28
 months, under twice its starting size, so slow build-up (small files,
@@ -147,18 +155,21 @@ shows more.
 
 ### Limits
 
-Figures from one hive run at scale 10 over six iterations. Run-to-run noise was
-not measured.
+Figures from one hive run at scale 10 over twelve iterations, history 71 to 120
+million rows. A run longer than twelve iterations was not tested.
 
-- Silver grew about 1.9 GB physical per iteration, one month. A 45-iteration
-  run projects to about 137 GB.
-- Gold grew from 2.8 to 9.6 GB physical over the six iterations, about 1.4 GB
-  per iteration, mostly snapshots the iteration tags keep until cleanup.
-- Gold took 668 to 752 s per iteration from iteration 2, growing about 20 s per
-  iteration from the rules that still read all of silver and the operations
-  layer. If that holds, about 1,500 s by iteration 45.
-- Training took 313 s at iteration 2 and 494 s at iteration 6, and grows until
-  the 12-month window is full.
+- Silver grew about 1.9 GB physical per iteration, one month, from 27.5 to
+  48.8 GB. A 45-iteration run projects to about 113 GB.
+- Gold physical size grew from 1.4 to 18.8 GB, mostly snapshots the iteration
+  tags keep until cleanup. Its current data grew from 1.1 to 2.0 GB.
+- Gold-finalize took 660 s at iteration 2 and 857 s at iteration 12, growing
+  20 to 35 s per iteration from the rules that still read all of silver and the
+  operations layer. If that holds, about 1,800 s by iteration 45.
+- Model scoring took 195 to 209 s per iteration from iteration 3 and does not
+  grow with history: it computes features only for the months it scores.
+- Training took 288 s at iteration 2 and 768 s at iteration 12 and was still
+  growing. Its window of 12 months is not full until iteration 13, so a run of
+  twelve iterations cannot show it level off.
 - Labels exist only where a detector alerted: an analyst never decides a
   customer no rule and no model alerted.
 
