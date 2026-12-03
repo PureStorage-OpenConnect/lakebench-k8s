@@ -82,7 +82,10 @@ planted answer or the analysts' hidden truth.
   0.01. With no positive in the evaluation month the comparison is `unknown`
   and production stays.
 - Iterations record `promoted`, `ap_challenger` and `ap_production`, and the
-  loop table shows `v<k>` for a promotion and `=` for a kept model.
+  loop table shows `v<k>` for a promotion and `=` for a kept model. They also
+  record the months the challenger trained on (`train_months`) and the month it
+  was evaluated on (`evaluate_month`); a run stored before these fields existed
+  has neither.
 
 Decisions are simulated ([8.5](tm-operations.md#85-tm-operations)), so model
 average precision and rule yield describe the simulation, not detection quality.

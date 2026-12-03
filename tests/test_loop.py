@@ -1447,6 +1447,23 @@ def test_the_decision_event_is_parsed_and_becomes_the_business_model():
     assert rec["system"]["spark"]["business_seconds"] == 30.46
 
 
+def test_the_decision_months_are_copied_when_present_and_absent_when_not():
+    months = {"train_months": ["2022-02", "2022-03"], "evaluate_month": "2022-04"}
+    with_months = LR.build_iteration(2, [_job("loop-train")], [{**DECISION, **months}], {})
+    model = with_months["business"]["model"]
+    assert (model["train_months"], model["evaluate_month"]) == (
+        ["2022-02", "2022-03"],
+        "2022-04",
+    )
+    # A decision from before the fields existed records neither key.
+    without = LR.build_iteration(2, [_job("loop-train")], [DECISION], {})["business"]["model"]
+    assert "train_months" not in without and "evaluate_month" not in without
+    # A decision that names no evaluation month records it as null.
+    unnamed = {**DECISION, "train_months": [], "evaluate_month": None}
+    model = LR.build_iteration(2, [_job("loop-train")], [unnamed], {})["business"]["model"]
+    assert (model["train_months"], model["evaluate_month"]) == ([], None)
+
+
 def test_a_decision_without_training_rows_says_nothing_was_trained():
     nothing = {
         **DECISION,

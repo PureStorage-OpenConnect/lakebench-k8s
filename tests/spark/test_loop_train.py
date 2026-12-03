@@ -284,6 +284,10 @@ def _check(spark, warehouse):
     assert (event["train_rows"], event["sample_fraction"]) == (40, 1.0)
     assert (event["eval_units"], event["eval_positives"]) == (39, 10)
     assert event["ml_only_escalations"] == 2
+    # Fewer months than the window: the one scorable month before the evaluated one.
+    want_train, want_evaluate, _ = loop_features.plan_months(PERIODS[:2], 2, 14)
+    assert (event["train_months"], event["evaluate_month"]) == (want_train, want_evaluate)
+    assert (want_train, want_evaluate) == (["2022-03"], "2022-04")
     assert event["promoted"] is True and event["reason"] == "no production model"
     assert event["ap_production"] is None and event["ap_challenger"] >= 0.9
     assert event["version_in_production"] == "v2"
@@ -339,6 +343,9 @@ def _check(spark, warehouse):
     [event] = loop_record.parse_loop_lines(_run(loop_train, env3), strict=True)
     assert (event["units"], event["positives"], event["censored_units"]) == (119, 30, 1)
     assert (event["train_rows"], event["eval_units"], event["eval_positives"]) == (79, 40, 10)
+    want_train, want_evaluate, _ = loop_features.plan_months(PERIODS, 3, 14)
+    assert (event["train_months"], event["evaluate_month"]) == (want_train, want_evaluate)
+    assert (want_train, want_evaluate) == (["2022-03", "2022-04"], "2022-05")
     assert event["ml_only_escalations"] == 3
     assert event["ap_production"] is not None and event["ap_challenger"] is not None
     gained = round((event["ap_challenger"] - event["ap_production"]) * 1000)
@@ -363,6 +370,8 @@ def _check(spark, warehouse):
         "stage": "train",
         "k": 2,
         "reason": "no new complete month",
+        "train_months": [],
+        "evaluate_month": None,
     }
 
     # No analyst has escalated anything yet: an unknown decision, production kept,

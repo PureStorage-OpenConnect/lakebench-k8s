@@ -347,7 +347,14 @@ def decide(spark, k, periods):
     train_months, evaluate, skip = plan_months(periods, k, int(uos["burn_in_months"]))
     if skip is not None:
         log(f"Loop train: nothing to train on ({skip})")
-        return {"event": "skip", "stage": STAGE, "k": k, "reason": skip}
+        return {
+            "event": "skip",
+            "stage": STAGE,
+            "k": k,
+            "reason": skip,
+            "train_months": train_months,
+            "evaluate_month": evaluate,
+        }
 
     run_dir = env("LB_LOOP_RUN_DIR")
     store = HadoopStore(spark)
@@ -396,6 +403,8 @@ def decide(spark, k, periods):
         "eval_positives": held["positives"],
         "ml_only_escalations": ml_only,
         "version_in_production": pointer["model_version"] if pointer else None,
+        "train_months": train_months,
+        "evaluate_month": evaluate,
     }
     negatives = train["total"] - train["censored"] - train["positives"]
     if train["positives"] == 0:

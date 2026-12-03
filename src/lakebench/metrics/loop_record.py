@@ -246,7 +246,13 @@ MODEL_FIELDS = (
     "sample_fraction",
     "eval_units",
     "eval_positives",
+    "train_months",
+    "evaluate_month",
 )
+
+#: The ``MODEL_FIELDS`` copied only when the decision event has them, so a
+#: record made before they existed has no such keys: absent means not recorded.
+MODEL_FIELDS_WHEN_PRESENT = ("train_months", "evaluate_month")
 
 
 def _business(
@@ -270,7 +276,13 @@ def _business(
     if decisions:
         last = decisions[-1]
         model: dict[str, Any] = {"trained": bool(last.get("train_rows"))}
-        model.update({f: last.get(f) for f in MODEL_FIELDS})
+        model.update(
+            {
+                f: last.get(f)
+                for f in MODEL_FIELDS
+                if f not in MODEL_FIELDS_WHEN_PRESENT or f in last
+            }
+        )
         model["promoted"] = bool(model["promoted"])
         business["model"] = model
         business["ml_only_escalations"] = last.get("ml_only_escalations")
