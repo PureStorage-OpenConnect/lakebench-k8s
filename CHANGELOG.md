@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **A loop config with `workload.retention_workload: true` is refused.** Each iteration's maintenance kept every snapshot within `retention_months`, so snapshot counts and metadata bytes per GB grew with the iterations; the iteration tags already keep the snapshots a loop needs. `examples/aml-loop.yaml` no longer sets it.
 - **A loop iteration's model record names the months the challenger trained on and the month it was evaluated on** (`train_months`, `evaluate_month` in `business.model`), so training cost can be read per training month. A record stored before these fields has neither and renders unchanged.
 - **The AML scorecard shows the number of off-target alerts beside each rule's off-target percentage, and the total off-target alerts in its footer.** A record stored before the per-rule count existed shows the percentage alone.
 - **Every recipe defaults to Spark `apache/spark:4.1.4-python3` (was 4.1.3).** It carries the same Hadoop, Parquet and Jackson as 4.1.3. Pin `images.spark: apache/spark:4.1.3-python3` to keep the old image.

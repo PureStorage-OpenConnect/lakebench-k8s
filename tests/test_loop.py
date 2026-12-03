@@ -75,6 +75,11 @@ REFUSALS = [
         id="maintenance-off",
     ),
     pytest.param(
+        {"workload": {"schema": "financial", "loop": {}, "retention_workload": True}},
+        "iteration tags, so retention_workload must be false",
+        id="retention-workload-on",
+    ),
+    pytest.param(
         {"architecture": {"pipeline": {"mode": "batch", "cycles": 3}}},
         "only when pipeline.mode is loop",
         id="loop-block-in-batch",
@@ -141,6 +146,23 @@ REFUSALS = [
 def test_loop_config_refusals(changes, message):
     with pytest.raises(ValidationError, match=message):
         _loop(**changes)
+
+
+def test_loop_config_accepts_retention_workload_off():
+    for workload in (
+        {"schema": "financial", "loop": {}},
+        {"schema": "financial", "loop": {}, "retention_workload": False},
+    ):
+        assert _loop(workload=workload).architecture.workload.retention_workload is False
+
+
+def test_batch_aml_config_still_accepts_retention_workload():
+    cfg = make_config(
+        recipe=RECIPE,
+        architecture={"pipeline": {"mode": "batch"}},
+        workload={"schema": "financial", "retention_workload": True, "retention_months": 60},
+    )
+    assert cfg.architecture.workload.retention_workload is True
 
 
 def test_cycles_above_one_still_need_batch_or_loop():

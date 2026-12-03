@@ -863,8 +863,6 @@ def _loop_scenario():
         },
         workload={
             "schema": "financial",
-            "retention_workload": True,
-            "retention_months": 60,
             "datagen": {"scale": 1, "seed": 43},
             "loop": {},
         },

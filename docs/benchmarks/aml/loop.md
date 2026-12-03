@@ -193,7 +193,9 @@ million rows. A run longer than twelve iterations was not tested.
 `mode: loop`, `cycles: 12`, `investigator_sessions: 8` and `workload.loop: {}`,
 so every loop setting takes its default. A loop config needs the AML workload on
 Spark and Trino over Iceberg with a Hive or Polaris catalog, TM operations on
-and pre-benchmark maintenance on; `--local` is refused.
+and pre-benchmark maintenance on, and `workload.retention_workload` off (the
+iteration tags keep the snapshots the run needs, and the option would make each
+maintenance round keep every snapshot); `--local` is refused.
 
 After the scorecard the run prints one line per iteration; the report shows the
 same table.

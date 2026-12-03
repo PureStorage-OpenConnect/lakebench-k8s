@@ -345,7 +345,8 @@ def loops_problem(arch: Any) -> str | None:
     load, or None. A loop run needs the AML workload on Spark and Trino over
     Iceberg and a Hive or Polaris catalog, the simulated TM operations (the
     loop learns from their dispositions) and the pre-benchmark maintenance
-    (each iteration closes with it). The iteration count is checked by
+    (each iteration closes with it), and no retention_workload (the iteration
+    tags hold the snapshots it needs). The iteration count is checked by
     ``ProcessingConfig``."""
     if arch.pipeline.mode != PipelineMode.LOOP:
         if arch.workload.loop is None:
@@ -373,6 +374,11 @@ def loops_problem(arch: Any) -> str | None:
         missing.append("workload.tm_operations.enabled is false")
     if not arch.pipeline.pre_benchmark_maintenance:
         missing.append("architecture.pipeline.pre_benchmark_maintenance is false")
+    if workload.retention_workload:
+        missing.append(
+            "workload.retention_workload is true, but a loop keeps the snapshots it needs "
+            "through the iteration tags, so retention_workload must be false (or unset)"
+        )
     if not missing:
         return None
     return (

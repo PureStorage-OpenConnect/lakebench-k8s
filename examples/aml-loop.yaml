@@ -81,8 +81,6 @@ observability:
 workload:
   schema: financial              # <-- routes datagen + pipeline scripts
   loop: {}                       # every setting has a default
-  retention_workload: true       # <-- keeps snapshot history through maintenance
-  retention_months: 60
   datagen:
     scale: 1                     # ~10 GB pacs.008 baseline
     file_size: 64mb
