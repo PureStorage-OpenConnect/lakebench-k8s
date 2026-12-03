@@ -688,7 +688,7 @@ def _table_cells(cycle: Any) -> tuple[list[str | None], list[str | None]]:
 def loop_table_lines(cycles: Sequence[Any]) -> list[str]:
     """The loop table, one line per iteration after the header: the headline
     columns, a bar, then the business ones. A column the run did not measure,
-    or a stage not built yet, prints ``-``."""
+    or a stage that did not run in that iteration, prints ``-``."""
 
     def line(headline: Sequence[str | None], business: Sequence[str | None]) -> str:
         def cells(columns: Sequence[tuple[str, int, str]], values: Sequence[str | None]) -> str:

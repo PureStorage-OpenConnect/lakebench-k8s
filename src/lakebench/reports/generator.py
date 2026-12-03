@@ -1527,8 +1527,9 @@ class ReportGenerator:
                 One row per iteration. Month is the month the newest data falls in; the
                 months before it are complete. A dash is a value that was not measured.
                 Columns after the bar are business results: alerts raised, escalations and
-                pending alerts from the simulated investigation. ML and model are not
-                built yet.
+                pending alerts from the simulated investigation. ML is the number of
+                model alerts raised that iteration; model is the decision: v&lt;k&gt; for
+                a promotion, = for a kept model, a dash before the first.
             </p>
             <table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"""
 
@@ -1647,16 +1648,16 @@ class ReportGenerator:
             + "</tr>"
             for rule in rules
         )
-        ml_row = "<tr><td>ML</td>" + "<td>-</td>" * len(cycles) + "</tr>"
         alerts = f"""
             <h3>Alerts per iteration by rule</h3>
             <p style="{hint}">
-                Alerts the rules raised in each iteration's gold-finalize. ML alerts are not
-                built yet, so that row is a dash, not zero.
+                Alerts each rule raised in each iteration's gold-finalize. ML1_model is the
+                model's alerts. A dash means the rule raised none in that iteration or none
+                was recorded.
             </p>
             <table>
                 <thead><tr><th>Rule</th>{iter_head}</tr></thead>
-                <tbody>{rule_rows}{ml_row}</tbody>
+                <tbody>{rule_rows}</tbody>
             </table>"""
 
         return f"""

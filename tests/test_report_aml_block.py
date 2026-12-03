@@ -441,7 +441,14 @@ def _loop_record(iterations: int = 3) -> dict:
             {
                 "cycle_index": k - 1,
                 "jobs": [
-                    {**gold, "alerts_by_rule": {"W2_structuring": 10 * k, "W5_sanctions_match": k}}
+                    {
+                        **gold,
+                        "alerts_by_rule": {
+                            "W2_structuring": 10 * k,
+                            "W5_sanctions_match": k,
+                            **({"ML1_model": 7 * k} if k > 1 else {}),
+                        },
+                    }
                 ],
                 "loop": rec,
             }
@@ -461,6 +468,9 @@ def test_loop_section_shows_the_table_the_four_curves_and_alert_volume():
     for column in ("iter", "month", "rows M", "s/Mrow", "biz s", "inv p50", "maint s/GB", "alerts"):
         assert column in text
     assert "the month the newest data falls in" in text
+    assert "not built yet" not in text
+    assert "ML is the number of model alerts raised that iteration" in text
+    assert "model is the decision: v<k> for a promotion, = for a kept model" in text
     assert "2023-05" in text
     # One block per curve, each named with its unit.
     for caption in (
@@ -473,11 +483,12 @@ def test_loop_section_shows_the_table_the_four_curves_and_alert_volume():
         assert caption in text
     for stage in ("bronze-verify", "silver-build", "gold-finalize", "tag"):
         assert stage in text
-    # Alert volume by rule; ML is not built, so its row is a dash, never 0.
+    # Alert volume by rule; a rule with no model alerts shows a dash, never 0.
     volume = text[text.index("Alerts per iteration by rule") :]
     assert "W2_structuring 10 20 30" in volume
     assert "W5_sanctions_match 1 2 3" in volume
-    assert "ML -" in volume
+    assert "ML1_model - 14 21" in volume
+    assert "ML -" not in volume
 
 
 def test_a_batch_report_has_no_loop_section():
