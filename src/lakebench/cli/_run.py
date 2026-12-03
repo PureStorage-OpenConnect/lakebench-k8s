@@ -2723,6 +2723,7 @@ def _run_once(
                 loop_finish,
                 loop_inbound,
                 loop_learning,
+                loop_stage_failed,
             )
 
             def _set_inflight(job_type, state):
@@ -2899,7 +2900,9 @@ def _run_once(
                     _inbound = loop_inbound(_loop_ctx, cycle_idx + 1)
                     if isinstance(_inbound, str):
                         pipeline_success = False
-                        _pipeline_exit_code = loop_failed(_loop_ctx, cycle_idx + 1, _inbound)
+                        _pipeline_exit_code = loop_stage_failed(
+                            _loop_ctx, cycle_idx + 1, _inbound, _cycle_jobs
+                        )
                         raise typer.Exit(_pipeline_exit_code)
                     stage_env.update(_inbound)
                     # ml-detect has finished: gold-finalize's window starts
@@ -3147,6 +3150,15 @@ def _run_once(
                         },
                     )
                     pipeline_success = False
+                    if _run_mode == "loop":
+                        raise typer.Exit(
+                            loop_stage_failed(
+                                _loop_ctx,
+                                cycle_idx + 1,
+                                f"{stage_name} failed: {job_metrics.error_message or result.message}",
+                                _cycle_jobs,
+                            )
+                        )
                     raise typer.Exit(ExitCode.FAILED)
 
             # A multi-cycle run records each cycle's metrics after its stages.

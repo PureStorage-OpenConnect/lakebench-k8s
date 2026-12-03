@@ -28,7 +28,7 @@ import re
 import time
 import types
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -958,6 +958,32 @@ def loop_finish(ctx: LoopContext) -> str | None:
     ctx.finished = True
     print_success("Loop complete: every iteration passed")
     return None
+
+
+def loop_stage_failed(ctx: LoopContext, k: int, reason: str, jobs: list[JobMetrics]) -> int:
+    """Fail iteration *k* because a stage of the stage loop did (a Spark stage,
+    or the ML detect stage before gold-finalize): the stage loop leaves before
+    the cycle record exists and before :func:`loop_learning` runs, so this
+    writes the cycle from the datagen window and the *jobs* the iteration ran
+    so far, adds the failed scorer's job when there is one, records the
+    iteration as any failed stage does (the stages that ran, the failing one's
+    reason, no gates and no later stage), and fails it. Returns the run's exit
+    code."""
+    run = ctx.collector.current_run
+    if run is not None and len(run.cycles) < k:
+        cycle = replace(ctx.datagen, jobs=list(jobs), loop={}) if ctx.datagen else None
+        run.cycles.append(cycle or CycleMetrics(cycle_index=k - 1, jobs=list(jobs)))
+        ctx.sources = {}
+        run.cycles[k - 1].jobs.extend(ctx.inbound_jobs)
+        ctx.inbound_jobs = []
+        _record_iteration(ctx, k)
+        record = run.cycles[k - 1].loop
+        if record.get("status") == "pass":
+            # The stage left no failed job (a submit that failed): the
+            # iteration still failed, with the reason the stage gave.
+            record["status"] = "fail"
+            record["reason"] = reason
+    return loop_failed(ctx, k, reason)
 
 
 def loop_failed(ctx: LoopContext, k: int, reason: str) -> int:

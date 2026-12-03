@@ -372,17 +372,59 @@ def _gold(k: int, *, alerts=None, errors=None, tm: str = "pass") -> JobMetrics:
     )
 
 
-def run_loop(ctx: _loop.LoopContext, n: int, *, gold=None) -> dict[str, Any]:
+def _silver(k: int) -> JobMetrics:
+    """The silver-build job of iteration *k* as the stage loop records it."""
+    return JobMetrics(
+        job_name="lakebench-silver-build",
+        job_type="silver-build",
+        start_time=T0,
+        end_time=T0,
+        elapsed_seconds=20.0,
+        success=True,
+    )
+
+
+def run_loop(
+    ctx: _loop.LoopContext, n: int, *, gold=None, inbound=False, stage_fail=None
+) -> dict[str, Any]:
     """The cycle loop of ``cli/_run.py`` for a loop run: datagen, a gold job,
     the cycle record, then the learning hook, and after the last iteration the
     finish hook. A hook's reason stops the loop as a failed stage does. The
-    loop block is written at the end, as the run's finally does."""
+    loop block is written at the end, as the run's finally does. With *inbound*
+    each iteration runs a silver job and then the scorer hook before its gold
+    job, and a scorer that fails leaves as the stage loop does. *stage_fail* is
+    ``(k, job_type)``: that stage of iteration *k* ends failed, as a Spark
+    stage does, and the iteration leaves with the jobs run so far."""
     gold = gold or (lambda k: _gold(k))
     run = ctx.collector.current_run
     out: dict[str, Any] = {"stopped_at": None, "reason": None}
     try:
         for k in range(1, n + 1):
             reason = _loop.loop_datagen(ctx, k)
+            if reason is None and (inbound or stage_fail):
+                silver = _silver(k)
+                stages = [silver]
+                run.jobs.append(silver)
+                leaving: Any = None
+                if stage_fail == (k, "silver-build"):
+                    leaving = silver
+                else:
+                    scorer = _loop.loop_inbound(ctx, k) if inbound else {}
+                    if isinstance(scorer, str):
+                        leaving = scorer
+                    elif stage_fail == (k, "gold-finalize"):
+                        leaving = gold(k)
+                        run.jobs.append(leaving)
+                        stages.append(leaving)
+                if isinstance(leaving, JobMetrics):
+                    leaving.success = False
+                    leaving.alerts_by_rule = {}  # a stage that failed counted nothing
+                    leaving.error_message = "driver exited with code 1"
+                    leaving = f"{leaving.job_type} failed: {leaving.error_message}"
+                if leaving is not None:
+                    _loop.loop_stage_failed(ctx, k, leaving, stages)
+                    out.update(stopped_at=k, reason=leaving)
+                    break
             if reason is None:
                 dg = ctx.datagen
                 run.jobs.append(gold(k))
@@ -983,10 +1025,15 @@ def test_a_scorer_that_fails_fails_the_iteration_before_gold_finalize_runs(tmp_p
     assert len(_gold_envs(rec)) == 1  # iteration 2's gold-finalize never ran
     assert [e for e in seen if e[0] == "loop_learning"] == [("loop_learning", 1)]
     saved = H.saved_record(tmp_path)
-    assert saved["loop"] == {
-        "status": "fail",
-        "failed_iteration": {"iteration": 2, "reason": "loop-ml-detect failed: boom"},
+    assert saved["loop"]["status"] == "fail"
+    assert saved["loop"]["failed_iteration"] == {
+        "iteration": 2,
+        "reason": "loop-ml-detect failed: boom",
     }
+    # The iteration's own record exists, with no stage after the scorer.
+    assert saved["cycles"][1]["loop"]["status"] == "fail"
+    assert saved["cycles"][1]["loop"]["reason"] == "loop-ml-detect failed: boom"
+    assert "gold-finalize" not in saved["cycles"][1]["loop"]["stages"]
 
 
 def test_a_stage_that_fails_inside_an_iteration_fails_the_loop_with_the_stage(world):
@@ -1445,6 +1492,95 @@ def test_a_scorer_that_fails_fails_the_iteration_with_its_reason(world, setting,
     assert _loop.loop_inbound(ctx, 3) == reason
 
 
+def test_a_scorer_that_fails_leaves_the_iterations_record_like_a_train_that_fails(world):
+    """The stage loop leaves on a failed scorer before the cycle record and the
+    learning hook, so the failure writes them: the same shape a failed train
+    leaves, with the failing stage's reason, the stages after it absent, and
+    the failed job on the cycle."""
+    world.app_fail = "loop-ml-detect"
+    ctx = _ctx(world, n=4)
+    out = run_loop(ctx, 4, inbound=True)
+    reason = "loop-ml-detect failed: driver exited with code 1"
+    assert (out["stopped_at"], out["reason"]) == (3, reason)
+    run = ctx.collector.current_run
+    third = run.cycles[2].loop
+    assert [c.cycle_index for c in run.cycles] == [0, 1, 2]
+    assert (third["k"], third["status"], third["reason"]) == (3, "fail", reason.split(": ", 1)[1])
+    assert list(third["stages"]) == ["datagen", "silver-build", "ml-detect"]
+    assert third["stages"]["silver-build"]["status"] == "pass"
+    detect = third["stages"]["ml-detect"]
+    assert (detect["status"], detect["reason"]) == ("fail", "driver exited with code 1")
+    assert [j.job_type for j in run.cycles[2].jobs] == ["silver-build", "loop-ml-detect"]
+    assert run.cycles[2].jobs[-1].success is False
+    assert run.loop["status"] == "fail"
+    assert run.loop["failed_iteration"] == {"iteration": 3, "reason": reason}
+    assert "gates" not in third["stages"] and "train" not in third["stages"]
+    assert run.loop["cleanup"]["status"] == "pass"
+    # Another stage's failure leaves the same keys.
+    other = _ctx(world, n=4)
+    world.app_fail = "loop-train"
+    run_loop(other, 4)
+    train_failed = other.collector.current_run.cycles[1].loop
+    assert set(third) == set(train_failed)
+    assert set(third["stages"]["ml-detect"]) == set(train_failed["stages"]["train"])
+
+
+@pytest.mark.parametrize(
+    ("k", "job_type", "stages", "jobs"),
+    [
+        pytest.param(
+            1,
+            "silver-build",
+            ["datagen", "silver-build"],
+            ["silver-build"],
+            id="silver-build-at-1",
+        ),
+        pytest.param(
+            3,
+            "gold-finalize",
+            ["datagen", "silver-build", "ml-detect", "gold-finalize"],
+            ["silver-build", "gold-finalize", "loop-ml-detect"],
+            id="gold-finalize-at-3",
+        ),
+    ],
+)
+def test_a_spark_stage_that_fails_leaves_the_iterations_record_like_a_train_that_fails(
+    world, k, job_type, stages, jobs
+):
+    """A failed stage of the stage loop leaves before the cycle record and the
+    learning hook as the scorer does, so it leaves the same shape."""
+    ctx = _ctx(world, n=4)
+    out = run_loop(ctx, 4, inbound=True, stage_fail=(k, job_type))
+    reason = f"{job_type} failed: driver exited with code 1"
+    assert (out["stopped_at"], out["reason"]) == (k, reason)
+    run = ctx.collector.current_run
+    assert [c.cycle_index for c in run.cycles][-1] == k - 1
+    record = run.cycles[k - 1].loop
+    assert (record["k"], record["status"], record["reason"]) == (
+        k,
+        "fail",
+        "driver exited with code 1",
+    )
+    assert list(record["stages"]) == stages
+    failed = record["stages"][job_type]
+    assert (failed["status"], failed["reason"]) == ("fail", "driver exited with code 1")
+    assert [j.job_type for j in run.cycles[k - 1].jobs] == jobs
+    assert "gates" not in record["stages"] and "train" not in record["stages"]
+    assert run.loop["status"] == "fail"
+    assert run.loop["failed_iteration"] == {"iteration": k, "reason": reason}
+    assert ("cleanup" in run.loop) == (k > 1)  # nothing was tagged before iteration 2
+    # The shape a stage that fails in the learning hook leaves.
+    world.app_fail = "loop-train"
+    other = _ctx(world, n=4)
+    run_loop(other, 4)
+    train_failed = other.collector.current_run.cycles[1].loop
+    # The learning stages' business block (alerts, model) is what a failed
+    # stage of the stage loop has not produced yet.
+    assert "business" not in record
+    assert set(record) == set(train_failed) - {"business"}
+    assert set(failed) == set(train_failed["stages"]["train"])
+
+
 def test_the_scorer_lands_on_the_iterations_record_between_silver_and_gold(world):
     ctx = _ctx(world, n=4)
     run = ctx.collector.current_run
@@ -1780,3 +1916,59 @@ def test_a_loop_gold_finalize_starts_after_ml_detect_has_ended(tmp_path, monkeyp
     assert len(golds) == 3
     for k, job in enumerate(golds, start=1):
         assert datetime.fromisoformat(job["start_time"]) > inbound_ended[k]
+
+
+@pytest.mark.parametrize("stage", ["silver-build", "gold-finalize"])
+def test_a_loop_spark_stage_that_fails_leaves_the_iterations_record_through_the_run(
+    stage, tmp_path, monkeypatch
+):
+    """The run command's own stage loop: a Spark stage that ends failed leaves
+    the iteration's record, naming the stage, before the learning hook."""
+    from dataclasses import replace
+
+    from tests.harness import run_harness as H
+
+    seen = _recorders(monkeypatch, end_hook=False)
+    scenario = replace(_loop_scenario(), failing=(stage,))
+    result, _rec = H.invoke_scenario(scenario, tmp_path, monkeypatch)
+    assert result.exit_code == ExitCode.FAILED, result.output
+    assert [e for e in seen if e[0] == "loop_learning"] == []
+    saved = H.saved_record(tmp_path)
+    assert len(saved["cycles"]) == 1
+    record = saved["cycles"][0]["loop"]
+    assert (record["k"], record["status"]) == (1, "fail")
+    assert "driver exited with code 1" in record["reason"]
+    assert record["stages"][stage]["status"] == "fail"
+    assert "gates" not in record["stages"]
+    assert saved["loop"]["status"] == "fail"
+    failed = saved["loop"]["failed_iteration"]
+    assert failed["iteration"] == 1
+    assert failed["reason"].startswith(f"{stage} failed:")
+    assert "driver exited with code 1" in failed["reason"]
+
+
+def test_a_loop_scorer_that_fails_leaves_the_iterations_record_through_the_run(
+    tmp_path, monkeypatch
+):
+    """The run command's own call for a scorer that fails at iteration 3."""
+    from tests.harness import run_harness as H
+
+    _recorders(monkeypatch, end_hook=False)
+    _inbound_recorder(monkeypatch, {3: "loop-ml-detect failed: boom"})
+    result, rec = H.invoke_scenario(_loop_scenario(), tmp_path, monkeypatch)
+    assert result.exit_code == ExitCode.FAILED, result.output
+    assert len(_gold_envs(rec)) == 2  # iteration 3's gold-finalize never ran
+    saved = H.saved_record(tmp_path)
+    assert len(saved["cycles"]) == 3
+    record = saved["cycles"][2]["loop"]
+    assert (record["k"], record["status"], record["reason"]) == (
+        3,
+        "fail",
+        "loop-ml-detect failed: boom",
+    )
+    assert "gold-finalize" not in record["stages"]
+    assert [j["job_type"] for j in saved["cycles"][2]["jobs"]] != []
+    assert saved["loop"]["failed_iteration"] == {
+        "iteration": 3,
+        "reason": "loop-ml-detect failed: boom",
+    }
