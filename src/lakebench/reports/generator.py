@@ -2204,6 +2204,17 @@ class ReportGenerator:
         except Exception:  # noqa: BLE001 - a tile grid must never break the page
             return ""
 
+    @staticmethod
+    def _loop_training_panel(record) -> str:
+        """The Training tab's panel, or "" when the record has none."""
+        from lakebench.reports.loop_training import build_loop_training, render_loop_training
+
+        try:
+            data = build_loop_training(record)
+            return render_loop_training(data) if data is not None else ""
+        except Exception:  # noqa: BLE001 - a tab must never break the page
+            return ""
+
     def _generate_view_shell(self, record, pace: Any) -> tuple[str, str, str, str]:
         """The Replay / Scorecard tab bar, the replay panel, and the opening
         and closing tags of the Scorecard panel. A record with no replay
@@ -2231,10 +2242,20 @@ class ReportGenerator:
             if not is_loop:
                 raise
             return "", "", "", ""
+        training_tab = training_view = training_panel = ""
+        if is_loop:
+            training = self._loop_training_panel(record)
+            if training:
+                training_tab = (
+                    '<button type="button" role="tab" data-view="training">Training</button>'
+                )
+                training_view = "training:document.getElementById('lb-view-training'),"
+                training_panel = f'<div id="lb-view-training" hidden>{training}</div>'
         tabs = (
             '<nav class="lb-tabs" role="tablist">'
             '<button type="button" role="tab" data-view="replay">Workload replay</button>'
-            '<button type="button" role="tab" data-view="scorecard">Scorecard</button>'
+            + training_tab
+            + '<button type="button" role="tab" data-view="scorecard">Scorecard</button>'
             "</nav>"
             "<style>.lb-tabs{display:flex;gap:3px;margin:0 0 1.25rem;border-bottom:1px solid var(--border)}"
             ".lb-tabs button{font:inherit;font-weight:650;font-size:13px;padding:.7rem 1rem;border:0;"
@@ -2244,7 +2265,8 @@ class ReportGenerator:
         )
         script = (
             "<script>(function(){var v={replay:document.getElementById('lb-view-replay'),"
-            "scorecard:document.getElementById('lb-view-scorecard')},b=document.querySelectorAll("
+            + training_view
+            + "scorecard:document.getElementById('lb-view-scorecard')},b=document.querySelectorAll("
             "'.lb-tabs button');function show(n){for(var k in v)v[k].hidden=(k!==n);"
             "b.forEach(function(x){x.className=x.dataset.view===n?'on':''})}"
             "b.forEach(function(x){x.onclick=function(){show(x.dataset.view)}});show('replay')})();"
@@ -2252,7 +2274,7 @@ class ReportGenerator:
         )
         return (
             tabs,
-            f'<div id="lb-view-replay">{panel}</div>',
+            f'<div id="lb-view-replay">{panel}</div>{training_panel}',
             '<div id="lb-view-scorecard">',
             "</div>" + script,
         )
