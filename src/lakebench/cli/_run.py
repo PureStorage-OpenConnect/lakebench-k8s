@@ -2902,6 +2902,9 @@ def _run_once(
                         _pipeline_exit_code = loop_failed(_loop_ctx, cycle_idx + 1, _inbound)
                         raise typer.Exit(_pipeline_exit_code)
                     stage_env.update(_inbound)
+                    # ml-detect has finished: gold-finalize's window starts
+                    # here, not at ml-detect's start.
+                    job_start = utc_now()
 
                 # Submit job
                 _stage = stage_name

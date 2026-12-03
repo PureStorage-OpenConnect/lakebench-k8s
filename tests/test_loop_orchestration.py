@@ -1746,3 +1746,39 @@ def test_the_loop_block_carries_the_summary_of_the_headline_series(world):
     assert summary["investigator_p50_s"]["last"] is None
     # What the record saves, jq '.loop.summary' reads.
     assert json.loads(json.dumps(ctx.collector.current_run.to_dict()))["loop"]["summary"] == summary
+
+
+def test_a_loop_gold_finalize_starts_after_ml_detect_has_ended(tmp_path, monkeypatch):
+    from itertools import count
+
+    from lakebench.cli import _run
+    from tests.harness import run_harness as H
+
+    _recorders(monkeypatch)
+    ticks = count()
+    base = datetime(2026, 11, 1, tzinfo=timezone.utc)
+
+    def tick() -> datetime:
+        return base + timedelta(seconds=next(ticks))
+
+    monkeypatch.setattr(_run, "utc_now", tick)
+    inbound_ended: dict[int, datetime] = {}
+
+    def inbound(ctx, k):
+        # ml-detect takes time; the stamp is the moment it returns.
+        tick()
+        inbound_ended[k] = tick()
+        return {}
+
+    monkeypatch.setattr(_loop, "loop_inbound", inbound)
+    result, _rec = H.invoke_scenario(_loop_scenario(), tmp_path, monkeypatch)
+    assert result.exit_code == 0, result.output
+    golds = [
+        job
+        for cycle in H.saved_record(tmp_path)["cycles"]
+        for job in cycle["jobs"]
+        if job["job_type"] == "gold-finalize"
+    ]
+    assert len(golds) == 3
+    for k, job in enumerate(golds, start=1):
+        assert datetime.fromisoformat(job["start_time"]) > inbound_ended[k]
