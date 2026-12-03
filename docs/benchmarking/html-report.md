@@ -30,6 +30,8 @@ The delivered `report.html` is written before any look can name the run, so it r
 
 A batch or sustained run of Customer 360 or AML opens on two tabs: **Workload replay** and **Scorecard**. The Scorecard is the page described below. A record with no replay profile or no recorded timeline shows the Scorecard alone.
 
+A loop run (`pipeline.mode: loop`) has its own replay, by iteration, and a Training tab; see [Replay and Training in the report](../benchmarks/aml/loop.md#replay-and-training-in-the-report).
+
 The replay plays the recorded timeline back, with play and pause, 1x/2x/4x speed, restart, a scrubber and a click on any stage:
 
 - **Workload**: the five stages with their recorded row counts (datagen, bronze, silver, gold) and the number of successful benchmark queries.

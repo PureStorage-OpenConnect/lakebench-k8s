@@ -120,7 +120,7 @@ and are not part of any layer's size.
 
 ### Reading the curves
 
-The record keeps a series per iteration, and the report draws four curves:
+The record keeps a series per iteration, and the report draws five curves:
 
 | Curve | Reads |
 |---|---|
@@ -155,6 +155,67 @@ Short runs hide slow trends. Twelve iterations take history from 16 to 28
 months, under twice its starting size, so slow build-up (small files,
 metadata) can stay inside run-to-run noise. A longer run, up to 45 iterations,
 shows more.
+
+### Replay and Training in the report
+
+A loop run's report has a Workload replay tab and a Training tab beside the
+Scorecard. Hover a figure for its record path and whether it is recorded or
+derived; a value the record does not hold shows NR, never a stand-in.
+
+The replay plays the run back by iteration. A strip has one column per
+iteration (k, newest month, history rows, a small bar per stage), and play,
+pause, previous, next, a speed button and a scrubber move through the run's
+clock. Clicking a column jumps to that iteration. The ten stage cards show the
+current iteration, in the order it runs them:
+
+| Card | Shows | Field |
+|---|---|---|
+| Datagen | seconds of the datagen window | `datagen_start`, `datagen_end` (derived: end minus start) |
+| Bronze, Silver, ML detect, Gold, Tag, Train | input rows of the stage's job, or failed and its reason | `jobs[*].input_rows` of the cycle; status from `loop.stages.<stage>` |
+| Gates | pass or fail | `loop.stages.gates` |
+| Investigators | sessions run of requested, p50 | `loop.system.investigators` |
+| Period close | maintenance seconds, and the reproduce step's seconds or why it was skipped | `loop.system.maintenance.maintenance_s`, `loop.system.reproduce` |
+
+A card changes at its stage's recorded end. While the stage runs it shows only
+the seconds elapsed of the recorded total; the record holds no counts inside a
+stage. A stage's start is drawn as its end minus its recorded elapsed seconds,
+because a job's recorded start is not the start of its work. A stage that did
+not run reads "not run", "skipped" with its reason, or "no iteration record".
+
+Under the cards, the rows at bronze, alerts, escalations and pending alerts at
+gold-finalize, ML alerts at ml-detect, the model decision at train and the
+physical bytes of bronze, silver and gold at the iteration's end appear when
+that stage ends. The curves of Reading the curves grow one point per iteration,
+at the iteration's recorded window end, with a button for each curve. A storage
+chart steps up the physical bytes of bronze, silver and gold the same way. There
+is no storage-rate lane, because the record sums write bytes across iterations
+onto the last window, so no rate over time can be read.
+
+The Training tab has one section per question, each with a chart and a table
+by iteration:
+
+- **Train seconds and training months**: `loop.stages.train.seconds` and the
+  number of months in `business.model.train_months`. A line is fitted to the
+  iterations that trained, seconds = fixed + per-month x months, by least
+  squares (derived). It is not fitted with fewer than three distinct training
+  month counts, and the tab says so.
+- **Throughput**: train rows and units per train second (derived). A sample
+  fraction below 1 means the training row cap bound and the rate is of the
+  sampled set.
+- **Model quality**: challenger and production average precision
+  (`business.model`) with the 0.01 promotion margin drawn above production's
+  and the promotions marked. The margin is documented in Train and promote, not
+  recorded.
+- **Model in production**: `version_in_production`, and the model each
+  iteration's ML detect scores with, which is the one from the iteration
+  before.
+- **Model output**: ML1_model alerts, ML-only escalations and ML detect
+  seconds.
+- **Label supply**: `units`, `positives` and `censored_units`.
+
+The months and the fit need the `train_months` field, which records stored before
+it was added lack. Those records show NR for
+the months and no fit; the other figures render unchanged.
 
 ### Limits
 
