@@ -2209,13 +2209,27 @@ class ReportGenerator:
         and closing tags of the Scorecard panel. A record with no replay
         (reports/replay.py) gets none of it and the page is the scorecard
         alone. *pace* is the scorecard's Pace tile, for the replay headline."""
+        from lakebench.reports.loop_replay import build_loop_replay, render_loop_replay
         from lakebench.reports.replay import build_replay, render_replay
 
+        is_loop = (
+            record is not None
+            and (record.get("pipeline_benchmark") or {}).get("pipeline_mode") == "loop"
+        )
         try:
-            data = build_replay(record) if record is not None else None
+            if is_loop:
+                data = build_loop_replay(record)
+            else:
+                data = build_replay(record) if record is not None else None
         except Exception:  # noqa: BLE001 - a tab must never break the page
             data = None
         if data is None:
+            return "", "", "", ""
+        try:
+            panel = render_loop_replay(data) if is_loop else render_replay(data, pace)
+        except Exception:  # noqa: BLE001 - a tab must never break the page
+            if not is_loop:
+                raise
             return "", "", "", ""
         tabs = (
             '<nav class="lb-tabs" role="tablist">'
@@ -2238,7 +2252,7 @@ class ReportGenerator:
         )
         return (
             tabs,
-            f'<div id="lb-view-replay">{render_replay(data, pace)}</div>',
+            f'<div id="lb-view-replay">{panel}</div>',
             '<div id="lb-view-scorecard">',
             "</div>" + script,
         )
