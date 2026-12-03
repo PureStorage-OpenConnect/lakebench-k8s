@@ -2917,19 +2917,28 @@ def _run_once(
                 if job_status.state == JobState.FAILED:
                     print_error(f"Failed to submit job: {job_status.message}")
                     _end = utc_now()
-                    collector.record_job(
-                        JobMetrics(
-                            job_name=f"lakebench-{stage_name}",
-                            job_type=stage_name,
-                            start_time=job_start,
-                            end_time=_end,
-                            elapsed_seconds=(_end - job_start).total_seconds(),
-                            timing_source="submit_failed",
-                            success=False,
-                            error_message=job_status.message,
-                        )
+                    _submit_failed = JobMetrics(
+                        job_name=f"lakebench-{stage_name}",
+                        job_type=stage_name,
+                        start_time=job_start,
+                        end_time=_end,
+                        elapsed_seconds=(_end - job_start).total_seconds(),
+                        timing_source="submit_failed",
+                        success=False,
+                        error_message=job_status.message,
                     )
+                    collector.record_job(_submit_failed)
                     pipeline_success = False
+                    if _run_mode == "loop":
+                        _cycle_jobs.append(_submit_failed)
+                        raise typer.Exit(
+                            loop_stage_failed(
+                                _loop_ctx,
+                                cycle_idx + 1,
+                                f"{stage_name} could not be submitted: {job_status.message}",
+                                _cycle_jobs,
+                            )
+                        )
                     raise typer.Exit(ExitCode.FAILED)
 
                 print_success(f"Job submitted: lakebench-{stage_name}")
@@ -3130,6 +3139,15 @@ def _run_once(
                             details={"stage": stage_name, "success": False, "refused": True},
                         )
                         pipeline_success = False
+                        if _run_mode == "loop":
+                            # The iteration still leaves its record; a refusal
+                            # exits 2, not the loop's failure code.
+                            loop_stage_failed(
+                                _loop_ctx,
+                                cycle_idx + 1,
+                                f"{stage_name} refused a protected AML corpus: {_protected}",
+                                _cycle_jobs,
+                            )
                         raise typer.Exit(ExitCode.USAGE)
                     print_error(f"{stage_name} failed: {result.message}{_retry_note(job_metrics)}")
                     if result.driver_logs:

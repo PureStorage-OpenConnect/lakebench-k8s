@@ -979,8 +979,8 @@ def loop_stage_failed(ctx: LoopContext, k: int, reason: str, jobs: list[JobMetri
         _record_iteration(ctx, k)
         record = run.cycles[k - 1].loop
         if record.get("status") == "pass":
-            # The stage left no failed job (a submit that failed): the
-            # iteration still failed, with the reason the stage gave.
+            # The stage left no failed job (a refused corpus, which reads
+            # nothing): the iteration still failed, with the reason given.
             record["status"] = "fail"
             record["reason"] = reason
     return loop_failed(ctx, k, reason)

@@ -1972,3 +1972,98 @@ def test_a_loop_scorer_that_fails_leaves_the_iterations_record_through_the_run(
         "iteration": 3,
         "reason": "loop-ml-detect failed: boom",
     }
+
+
+def _fail_submit_of(monkeypatch, stage: str, message: str) -> None:
+    from lakebench.spark.job import JobState, JobStatus
+    from tests.harness import run_harness as H
+
+    real = H.FakeJobManager.submit_job
+
+    def submit(self, job_type, *args, **kwargs):
+        if job_type.value == stage:
+            return JobStatus(name=f"lakebench-{stage}", state=JobState.FAILED, message=message)
+        return real(self, job_type, *args, **kwargs)
+
+    monkeypatch.setattr(H.FakeJobManager, "submit_job", submit)
+
+
+def _refuse_corpus_in(monkeypatch, stage: str) -> str:
+    from dataclasses import replace
+
+    from lakebench.aml.look_guard import REFUSAL_MARKER
+    from tests.harness import run_harness as H
+
+    line = f"{REFUSAL_MARKER} corpus of a held-out seed"
+    real = H.FakeMonitor.wait_for_completion
+
+    def wait(self, *args, **kwargs):
+        result = real(self, *args, **kwargs)
+        if result.job_name != f"lakebench-{stage}":
+            return result
+        return replace(result, success=False, message="driver exited with code 1", driver_logs=line)
+
+    monkeypatch.setattr(H.FakeMonitor, "wait_for_completion", wait)
+    return line
+
+
+def test_a_loop_stage_that_cannot_be_submitted_leaves_the_iterations_record_through_the_run(
+    tmp_path, monkeypatch
+):
+    """The submit step of the run command's stage loop: the iteration's record
+    holds the stages before the stage and the submit-failed job."""
+    from tests.harness import run_harness as H
+
+    seen = _recorders(monkeypatch, end_hook=False)
+    _fail_submit_of(monkeypatch, "silver-build", "quota exceeded")
+    result, _rec = H.invoke_scenario(_loop_scenario(), tmp_path, monkeypatch)
+    assert result.exit_code == ExitCode.FAILED, result.output
+    assert [e for e in seen if e[0] == "loop_learning"] == []
+    saved = H.saved_record(tmp_path)
+    assert len(saved["cycles"]) == 1
+    cycle = saved["cycles"][0]
+    jobs = [(j["job_type"], j["success"]) for j in cycle["jobs"]]
+    assert jobs.count(("silver-build", False)) == 1
+    assert jobs[-1] == ("silver-build", False)
+    assert [j["timing_source"] for j in cycle["jobs"]][-1] == "submit_failed"
+    record = cycle["loop"]
+    assert (record["k"], record["status"]) == (1, "fail")
+    assert "quota exceeded" in record["reason"]
+    assert saved["loop"]["status"] == "fail"
+    failed = saved["loop"]["failed_iteration"]
+    assert failed["iteration"] == 1
+    assert failed["reason"] == "silver-build could not be submitted: quota exceeded"
+
+
+def test_a_loop_bronze_verify_that_refuses_a_protected_corpus_leaves_a_record_and_exits_2(
+    tmp_path, monkeypatch
+):
+    from tests.harness import run_harness as H
+
+    _recorders(monkeypatch, end_hook=False)
+    line = _refuse_corpus_in(monkeypatch, "bronze-verify")
+    result, _rec = H.invoke_scenario(_loop_scenario(), tmp_path, monkeypatch)
+    assert result.exit_code == ExitCode.USAGE, result.output
+    saved = H.saved_record(tmp_path)
+    assert len(saved["cycles"]) == 1
+    record = saved["cycles"][0]["loop"]
+    assert (record["k"], record["status"]) == (1, "fail")
+    assert record["reason"]
+    failed = saved["loop"]["failed_iteration"]
+    assert failed["iteration"] == 1
+    assert "refused a protected AML corpus" in failed["reason"]
+    assert line in failed["reason"]
+
+
+def test_a_batch_bronze_verify_that_refuses_a_protected_corpus_still_exits_2_without_a_loop_block(
+    tmp_path, monkeypatch
+):
+    from tests.harness import run_harness as H
+
+    _recorders(monkeypatch, end_hook=False)
+    _refuse_corpus_in(monkeypatch, "bronze-verify")
+    result, _rec = H.invoke_scenario(H.SCENARIOS["batch_aml"], tmp_path, monkeypatch)
+    assert result.exit_code == ExitCode.USAGE, result.output
+    saved = H.saved_record(tmp_path)
+    assert "loop" not in saved or not saved["loop"]
+    assert all("loop" not in c or not c["loop"] for c in saved.get("cycles", []))
