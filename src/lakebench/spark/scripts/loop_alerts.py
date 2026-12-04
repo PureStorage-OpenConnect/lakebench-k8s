@@ -30,9 +30,8 @@ used and tested without it.
 import math
 import time
 
-from loop_common import catalog, check, pipeline_table
+from loop_common import DEFAULT_SEED, ML_RULE, catalog, check, pipeline_table
 
-ML_RULE = "ML1_model"
 ML_MODEL_ID = "lb-loop-gbt"
 ML_ALERT_TYPE = "ml_score"
 ML_REASON_CODE = "ML_SCORE"
@@ -44,7 +43,6 @@ ML_STATUS = "OPEN"
 RELATED_LIMIT = 1000
 
 DEFAULT_SHARE = 0.03
-DEFAULT_SEED = 7
 
 
 def alert_count(share, rule_alerts):

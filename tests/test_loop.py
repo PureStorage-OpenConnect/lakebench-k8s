@@ -203,6 +203,8 @@ def test_loop_seed_and_row_cap_have_one_default_everywhere(load_script, monkeypa
     default = LoopConfig()
     common, train = load_script("loop_common"), load_script("loop_train")
     assert default.seed == common.DEFAULT_SEED == 7
+    # The host reads the ML rule's alerts by the id the Spark apps write them with.
+    assert LR.ML_RULE == common.ML_RULE == train.ML_RULE
     assert default.model.train_max_rows == train.DEFAULT_TRAIN_MAX_ROWS == 20_000_000
     # An app handed no settings falls back to them; one handed the config reads it.
     monkeypatch.delenv("LB_LOOP_CONFIG_JSON", raising=False)

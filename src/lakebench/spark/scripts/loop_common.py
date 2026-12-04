@@ -47,6 +47,9 @@ PROMOTE_MARGIN = 0.01
 #: Seed of every hash selection and of the model when the loop config has none.
 DEFAULT_SEED = 7
 
+#: The rule id the loop's ML alerts carry.
+ML_RULE = "ML1_model"
+
 #: Columns that hold the planted answer or the simulated analyst's hidden
 #: truth. A loop decision never reads them.
 TRUTH_COLUMNS = frozenset({"simulated_truth", "analyst_correct", "qa_disposition", "qa_disagrees"})

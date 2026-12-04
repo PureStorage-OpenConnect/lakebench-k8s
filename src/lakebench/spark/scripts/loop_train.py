@@ -50,6 +50,7 @@ from common import _hadoop_fs, log, set_utc_session  # noqa: E402
 from loop_common import (  # noqa: E402
     GBT_MAX_DEPTH,
     GBT_MAX_ITER,
+    ML_RULE,
     PROMOTE_MARGIN,
     allowed_columns,
     catalog,
@@ -89,7 +90,6 @@ LABEL_COLUMNS = (
 )
 ESCALATED = "escalated"
 PENDING = "pending_l1"
-ML_RULE = "ML1_model"
 
 DEFAULT_TRAIN_MAX_ROWS = 20_000_000
 #: Negatives are kept when the hash of (seed, customer, month) falls in the
