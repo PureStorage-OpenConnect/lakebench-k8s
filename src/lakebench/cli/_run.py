@@ -2715,6 +2715,7 @@ def _run_once(
         _cycle_windows = config_windows(cfg)
 
         if _run_mode == "loop":
+            from lakebench.cli._helpers import err_console
             from lakebench.cli._loop import (
                 LoopContext,
                 loop_datagen,
@@ -2725,6 +2726,7 @@ def _run_once(
                 loop_learning,
                 loop_stage_failed,
             )
+            from lakebench.cli._loop_view import LoopView, live_wanted
 
             def _set_inflight(job_type, state):
                 # What the interrupt handler reads: the running application
@@ -2754,6 +2756,7 @@ def _run_once(
                 stale_allowed=_cycle_stale_allowed,
                 stale_record=_cycle_stale_record,
                 set_inflight=_set_inflight,
+                view=LoopView(console, total_cycles, live=live_wanted(console, err_console)),
             )
 
         for cycle_idx in range(total_cycles):
@@ -2911,6 +2914,8 @@ def _run_once(
 
                 # Submit job
                 _stage = stage_name
+                if _run_mode == "loop" and _loop_ctx.view:
+                    _loop_ctx.view.stage(job_type.value)
                 _interrupt.creating("SparkApplication", f"lakebench-{stage_name}")
                 job_status = job_manager.submit_job(job_type, cycle_env=stage_env)
                 _interrupt.submitted(job_status)
@@ -2975,6 +2980,8 @@ def _run_once(
                             console.print(f"  Running... (executors: {status.executor_count})")
                             _last_reported_executors = status.executor_count
                             _last_heartbeat = utc_now()
+                            if _run_mode == "loop" and _loop_ctx.view:
+                                _loop_ctx.view.detail(f"{status.executor_count} executors")
                         elif (utc_now() - _last_heartbeat).total_seconds() >= 60:
                             console.print(f"  Running... ({int(elapsed)}s elapsed)")
                             _last_heartbeat = utc_now()

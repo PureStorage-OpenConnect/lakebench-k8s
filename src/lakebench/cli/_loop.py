@@ -179,6 +179,8 @@ class LoopContext:
     #: The jobs :func:`loop_inbound` ran before the iteration's cycle record
     #: existed; :func:`loop_learning` moves them onto it.
     inbound_jobs: list[JobMetrics] = field(default_factory=list)
+    #: The run's console view (``cli/_loop_view.py``), or None for none.
+    view: Any = None
 
 
 def loop_datagen(ctx: LoopContext, k: int) -> str | None:
@@ -193,12 +195,17 @@ def loop_datagen(ctx: LoopContext, k: int) -> str | None:
     ctx.datagen = None
     ctx.iteration = k
     slices = slices_for(k)
+    if ctx.view:
+        ctx.view.begin_iteration(k)
+        ctx.view.stage("datagen")
     starts: list[str] = []
     ends: list[str] = []
     elapsed = 0.0
     began = ""
     finished = ""
-    for index in slices:
+    for n, index in enumerate(slices, 1):
+        if ctx.view and len(slices) > 1:
+            ctx.view.detail(f"slice {n} of {len(slices)}")
         try:
             deployer = DatagenDeployer(
                 DeploymentEngine(ctx.cfg),
@@ -293,6 +300,8 @@ def submit_loop_app(ctx: LoopContext, job_type: JobType, env: dict[str, str]) ->
     stage_name = job_type.value
     app = f"lakebench-{stage_name}"
     job_start = utc_now()
+    if ctx.view:
+        ctx.view.stage(stage_name)
 
     ctx.set_inflight(stage_name, None)
     ctx.interrupt.creating("SparkApplication", app)
@@ -331,6 +340,8 @@ def submit_loop_app(ctx: LoopContext, job_type: JobType, env: dict[str, str]) ->
             if status.executor_count != last_reported:
                 ctx.console.print(f"  Running... (executors: {status.executor_count})")
                 last_reported = status.executor_count
+                if ctx.view:
+                    ctx.view.detail(f"{status.executor_count} executors")
 
     capture = start_stage_capture(
         cfg.get_namespace(),
@@ -498,6 +509,8 @@ def loop_learning(ctx: LoopContext, k: int) -> str | None:
     if ctx.inbound_jobs and len(run.cycles) >= k:
         run.cycles[k - 1].jobs.extend(ctx.inbound_jobs)
     ctx.inbound_jobs = []
+    if ctx.view:
+        ctx.view.stage("gates")
     gold_jobs = _gold_jobs(ctx)
     if len(gold_jobs) < k:
         return f"gold-finalize left no job record for iteration {k}"
@@ -531,10 +544,16 @@ def loop_learning(ctx: LoopContext, k: int) -> str | None:
     if reason is None and k >= FIRST_TRAIN_ITERATION:
         reason = _train(ctx, k)
     if reason is None:
+        if ctx.view:
+            ctx.view.stage("investigate")
         ctx.sources["investigators"] = investigate(ctx.cfg, ctx.run_id)
     _record_iteration(ctx, k)
     if reason is None:
         loop_close(ctx, k)
+    if ctx.view:
+        if reason is not None:
+            ctx.view.fail()
+        ctx.view.iteration_done(run.cycles[k - 1])
     return reason
 
 
@@ -829,11 +848,19 @@ def loop_close(ctx: LoopContext, k: int) -> None:
     iteration."""
     run = ctx.collector.current_run
     sources = ctx.sources
+    view = ctx.view
+    if view:
+        view.stage("close")
+        view.detail("maintenance")
     sources["maintenance"] = _guarded("maintenance", lambda: _maintain(ctx))
     # What the last iteration's maintenance did, as a batch run keeps its own;
     # the storage measurement below reads it.
     run.maintenance_outcomes = list(sources["maintenance"].get("outcomes") or [])
+    if view:
+        view.detail("reproduce")
     sources["reproduce"] = _guarded("reproduce", lambda: _reproduce(ctx, k))
+    if view:
+        view.detail("storage")
     sources["storage"] = _guarded("storage measurement", lambda: _measure_storage(ctx))
     end = utc_now()
     sources["window_end"] = end.isoformat()
@@ -842,6 +869,8 @@ def loop_close(ctx: LoopContext, k: int) -> None:
         ctx.datagen.datagen_start if ctx.datagen else ""
     )
     if began:
+        if view:
+            view.detail("platform")
         start = datetime.fromisoformat(began)
         sources["platform"] = _guarded("platform probe", lambda: _collect_platform(ctx, start, end))
     else:
@@ -870,6 +899,9 @@ def loop_finish(ctx: LoopContext) -> str | None:
     cfg = ctx.cfg
     run = ctx.collector.current_run
     reasons: list[str] = []
+    if ctx.view:
+        # The benchmark's lines end part way and would break under the panel.
+        ctx.view.stop()
 
     print_info("Running the query benchmark (hot cache, power)...")
     _journal_safe(
@@ -983,6 +1015,9 @@ def loop_stage_failed(ctx: LoopContext, k: int, reason: str, jobs: list[JobMetri
             # nothing): the iteration still failed, with the reason given.
             record["status"] = "fail"
             record["reason"] = reason
+        if ctx.view:
+            ctx.view.fail()
+            ctx.view.iteration_done(run.cycles[k - 1])
     return loop_failed(ctx, k, reason)
 
 
@@ -991,6 +1026,8 @@ def loop_failed(ctx: LoopContext, k: int, reason: str) -> int:
     and the run's failure reasons carry it, so the verdict does too. Returns
     the exit code the run ends with."""
     ctx.failed_iteration = {"iteration": k, "reason": reason}
+    if ctx.view:
+        ctx.view.fail()
     run = ctx.collector.current_run
     if run is not None:
         message = f"Loop iteration {k} failed: {reason}"
@@ -1005,6 +1042,8 @@ def loop_end(ctx: LoopContext, *, interrupted: Any = None) -> None:
     the record's ``loop`` block, then clean up. ``pass`` when every iteration,
     the benchmark and the scoring passed, ``fail`` when an iteration failed, and
     ``unknown`` when the run ended before either (an interrupt, a crash)."""
+    if ctx.view:
+        ctx.view.stop()
     run = ctx.collector.current_run
     if run is None:
         return

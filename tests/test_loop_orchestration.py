@@ -1339,6 +1339,7 @@ def test_a_loop_app_is_submitted_waited_for_and_recorded_like_a_stage(world, mon
             seen["watch_done"] = True
 
     ctx = _ctx(world)
+    ctx.view = RecordingView()
     ctx.job_manager = _Manager(types.SimpleNamespace(state=JobState.RUNNING, message="", name="n"))
     ctx.monitor = Monitor()
     ctx.metrics_storage = types.SimpleNamespace(run_dir=lambda run_id: tmp_path)
@@ -1359,6 +1360,8 @@ def test_a_loop_app_is_submitted_waited_for_and_recorded_like_a_stage(world, mon
     assert run.jobs == [job]
     # The [loop] lines of its driver log are kept for the iteration record.
     assert [e["event"] for e in ctx.events] == ["tag", "tag", "period"]
+    # The console view shows the app as a stage, with its executors.
+    assert ctx.view.calls == [("stage", "loop-tag"), ("detail", "2 executors")]
     assert ("finished", "SparkApplication", "lakebench-loop-tag") in world.calls.events
     assert world.inflight[0] == ("loop-tag", None)
     assert (JobState.RUNNING in [s for _, s in world.inflight]) and world.inflight[-1] == (
@@ -2067,3 +2070,82 @@ def test_a_batch_bronze_verify_that_refuses_a_protected_corpus_still_exits_2_wit
     saved = H.saved_record(tmp_path)
     assert "loop" not in saved or not saved["loop"]
     assert all("loop" not in c or not c["loop"] for c in saved.get("cycles", []))
+
+
+# ---------------------------------------------------------------------------
+# The console view
+# ---------------------------------------------------------------------------
+
+
+class RecordingView:
+    """A console view that keeps the calls the hooks make: an iteration's
+    cycle as its loop record's ``k``."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+
+    def __getattr__(self, name: str):
+        def call(*args):
+            self.calls.append((name, *(a.loop.get("k") if hasattr(a, "loop") else a for a in args)))
+
+        return call
+
+    def steps(self) -> list[tuple]:
+        return [c for c in self.calls if c[0] != "detail"]
+
+
+def _iteration_steps(k: int) -> list[tuple]:
+    return [
+        ("begin_iteration", k),
+        ("stage", "datagen"),
+        ("stage", "gates"),
+        ("stage", "investigate"),
+        ("stage", "close"),
+        ("iteration_done", k),
+    ]
+
+
+def test_the_view_hears_each_iteration_in_order_and_stops_at_the_end(world):
+    ctx = _ctx(world, n=3)
+    ctx.view = RecordingView()
+    run_loop(ctx, 3)
+    steps = ctx.view.steps()
+    assert steps[:18] == [*_iteration_steps(1), *_iteration_steps(2), *_iteration_steps(3)]
+    # Stopped before the benchmark and again at the run's end.
+    assert steps[18:] and set(steps[18:]) == {("stop",)}
+    details = [c[1] for c in ctx.view.calls if c[0] == "detail"]
+    assert details[:16] == [f"slice {n} of 16" for n in range(1, 17)]
+    assert details[16:20] == ["maintenance", "reproduce", "storage", "platform"]
+
+
+def test_a_failed_gate_is_marked_before_the_iterations_row_prints(world):
+    ctx = _ctx(world, n=3)
+    ctx.view = RecordingView()
+    run_loop(
+        ctx, 3, gold=lambda k: _gold(k, errors={"W3_layering": "boom"}) if k == 2 else _gold(k)
+    )
+    steps = ctx.view.steps()
+    second = steps[steps.index(("begin_iteration", 2)) :]
+    assert second[:5] == [
+        ("begin_iteration", 2),
+        ("stage", "datagen"),
+        ("stage", "gates"),
+        ("fail",),
+        ("iteration_done", 2),
+    ]
+    assert ("begin_iteration", 3) not in steps
+    assert steps[-1] == ("stop",)
+
+
+def test_a_failed_stage_is_marked_and_its_iteration_still_prints_a_row(world):
+    ctx = _ctx(world, n=3)
+    ctx.view = RecordingView()
+    run_loop(ctx, 3, stage_fail=(2, "silver-build"))
+    steps = ctx.view.steps()
+    second = steps[steps.index(("begin_iteration", 2)) :]
+    assert second[:4] == [
+        ("begin_iteration", 2),
+        ("stage", "datagen"),
+        ("fail",),
+        ("iteration_done", 2),
+    ]

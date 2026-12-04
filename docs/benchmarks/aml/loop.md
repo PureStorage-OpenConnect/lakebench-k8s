@@ -258,8 +258,14 @@ and pre-benchmark maintenance on, and `workload.retention_workload` off (the
 iteration tags keep the snapshots the run needs, and the option would make each
 maintenance round keep every snapshot); `--local` is refused.
 
-After the scorecard the run prints one line per iteration; the report shows the
-same table.
+The run prints one line of the loop table as each iteration ends, and the whole
+table again after the scorecard; the report shows the same table. On a terminal
+(standard output and standard error both, without `--json`) a panel also stays
+at the bottom of the screen while the run goes: the iteration, each stage so
+far with its time and the one running, the latest rows of the table (on a
+terminal at least 112 columns wide) and the headline curves from iteration 2 as
+one character per iteration. The panel reads only what the run has recorded,
+so a run's numbers are the same with or without it.
 
 ```
 iter  month  rows M  s/Mrow  biz s  inv p50  maint s/GB  meta/GB | alerts  ML  escal  pending  model
