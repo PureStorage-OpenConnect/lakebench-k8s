@@ -96,9 +96,9 @@ ledger-ordered running-balance window whose result grows with scale, and
 operational alert and investigator lookups. The exact queries and what each
 one reads are in [the query set](aml/queries.md).
 
-## Batch and continuous are different questions
+## Batch, continuous and loop are different questions
 
-The two modes do not measure the same thing at different speeds.
+The modes do not measure the same thing at different speeds.
 
 - **Batch** rebuilds silver and runs detection once over a fixed corpus, then
   scores recall and runs the query benchmark. It answers: how fast does this
@@ -110,9 +110,16 @@ The two modes do not measure the same thing at different speeds.
   always-on pipeline current as data arrives. Some batch measures, such as the
   matching-results comparison, do not apply in continuous mode.
 
+- **Loop** runs the batch pipeline once per month over a history that grows
+  by a month each time, trains and promotes a model on the analysts'
+  decisions, and records how each stage, the tables and the investigators'
+  queries change as history accumulates. It answers: what happens to this
+  platform as the bank runs month after month. A loop run compares only with
+  another loop run ([4.6](aml/loop.md#46-loop-mode)).
+
 Run continuous when the thing you care about is steady-state behaviour under
 load; run batch when you want a clean, scored, repeatable pass over a fixed
-corpus.
+corpus; run loop when you care how cost and query latency grow with history.
 
 ## How to read the results, and where the detail is
 

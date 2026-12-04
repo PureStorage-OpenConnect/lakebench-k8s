@@ -277,6 +277,7 @@ def _deserialize_cycles(
                 jobs=[_job_from_dict(jd) for jd in c.get("jobs", [])],
                 benchmark=_benchmark_from_dict(bd, recorded_at) if bd else None,
                 table_health=c.get("table_health", {}),
+                loop=c.get("loop") or {},
             )
         )
     return cycles
@@ -657,6 +658,7 @@ class MetricsStorage:
             parent_run_id=data.get("parent_run_id"),
             stage_only=data.get("stage_only"),
             cycle_series=data.get("cycle_series"),
+            loop=data.get("loop"),
             # Kept as written. A record from before the block has none, and its
             # snapshot has no experiment inputs, so it never gets one.
             experiment=data.get("experiment"),

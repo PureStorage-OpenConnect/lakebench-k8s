@@ -29,8 +29,8 @@ Deploy and operate:
 
 Run and compare:
 
-- [Running Pipelines](running-pipelines.md): pipeline stages, batch and
-  continuous modes
+- [Running Pipelines](running-pipelines.md): pipeline stages, batch,
+  continuous and AML loop modes
 - [Data Generation](data-generation.md): scale factors, batch and
   continuous corpora, re-running and reuse
 - [Custom Datagen Images](datagen-custom-images.md): building, pushing and

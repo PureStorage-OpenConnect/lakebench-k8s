@@ -46,6 +46,10 @@ STAGES: tuple[str, ...] = (
     "silver-stream",
     "gold-refresh",
     "score-financial-reference",
+    "loop-ml-detect",
+    "loop-tag",
+    "loop-train",
+    "loop-cleanup",
 )
 
 

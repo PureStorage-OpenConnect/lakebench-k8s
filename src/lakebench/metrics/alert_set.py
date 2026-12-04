@@ -127,7 +127,7 @@ def alert_set_of(exp: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
 
 
 def alert_set_expected(exp: Mapping[str, Any] | None) -> bool:
-    """True for an AML batch block written by 1.7 or later, whose
+    """True for an AML batch or loop block written by 1.7 or later, whose
     gold-finalize records the alert set. Decided by
     ``comparability.written_by_v17``, never by the schema string: 1.7 also
     writes exp1 blocks (identity incomplete, ``v2_unavailable``), and a
@@ -141,7 +141,7 @@ def alert_set_expected(exp: Mapping[str, Any] | None) -> bool:
     exp = exp or {}
     return (
         (exp.get("workload") or {}).get("name") == "financial"
-        and exp.get("mode") == "batch"
+        and exp.get("mode") in ("batch", "loop")
         and written_by_v17(exp)[0]
     )
 

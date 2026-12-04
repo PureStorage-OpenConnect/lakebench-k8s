@@ -10,7 +10,7 @@
 #
 #   - workload: customer360          # customer360 | financial
 #     recipe: hive-iceberg-spark-trino
-#     mode: batch                    # batch | continuous
+#     mode: batch                    # batch | continuous | loop
 #     spark: "4.1"                   # Spark minor of the run's Spark image
 #     table_format_version: 1.11.0   # experiment.architecture.table_format.version
 #     runs: [20261105-011500-abcdef]
@@ -20,82 +20,94 @@ validated:
     mode: batch
     spark: "4.1"
     table_format_version: 1.12.0
-    runs: [20261124-230357-260fc7]
+    runs: [20261202-013231-1f7ed8]
   - workload: customer360
     recipe: polaris-iceberg-spark-trino
     mode: batch
     spark: "4.1"
     table_format_version: 1.12.0
-    runs: [20261124-231852-611e53]
+    runs: [20261202-013238-059e64]
   - workload: customer360
     recipe: hive-delta-spark-trino
     mode: batch
     spark: "4.1"
     table_format_version: 4.1.0
-    runs: [20261124-231832-c23f0d]
+    runs: [20261202-013311-4b40fd]
   - workload: customer360
     recipe: hive-delta-spark-thrift
     mode: batch
     spark: "4.1"
     table_format_version: 4.1.0
-    runs: [20261124-235820-c0f190]
+    runs: [20261202-013233-0bcaad]
   - workload: customer360
     recipe: hive-iceberg-spark-thrift
     mode: batch
     spark: "4.1"
     table_format_version: 1.12.0
-    runs: [20261124-231823-fbbcea]
+    runs: [20261202-013258-20c3b6]
   - workload: customer360
     recipe: polaris-iceberg-spark-thrift
     mode: batch
     spark: "4.1"
     table_format_version: 1.12.0
-    runs: [20261124-233853-f6cd0a]
+    runs: [20261202-015557-e5bfee]
   - workload: customer360
     recipe: hive-iceberg-spark-duckdb
     mode: batch
     spark: "4.1"
     table_format_version: 1.12.0
-    runs: [20261124-231803-e7988f]
+    runs: [20261202-015625-617ab6]
   - workload: customer360
     recipe: polaris-iceberg-spark-duckdb
     mode: batch
     spark: "4.1"
     table_format_version: 1.12.0
-    runs: [20261124-233926-e2aa37]
+    runs: [20261202-015638-9e7242]
   - workload: customer360
     recipe: hive-iceberg-spark-none
     mode: batch
     spark: "4.1"
     table_format_version: 1.12.0
-    runs: [20261124-233857-315f6c]
+    runs: [20261202-015626-0a7a57]
   - workload: customer360
     recipe: hive-iceberg-spark-trino
     mode: continuous
     spark: "4.1"
     table_format_version: 1.12.0
-    runs: [20261125-001228-81f021]
+    runs: [20261202-022018-da1f04]
   - workload: financial
     recipe: hive-iceberg-spark-trino
     mode: batch
     spark: "4.1"
     table_format_version: 1.12.0
-    runs: [20261125-001420-df9ff3]
+    runs: [20261202-024217-3ca20f]
   - workload: financial
     recipe: polaris-iceberg-spark-trino
     mode: batch
     spark: "4.1"
     table_format_version: 1.12.0
-    runs: [20261125-001447-819385]
+    runs: [20261202-024240-784799]
   - workload: financial
     recipe: hive-iceberg-spark-trino
     mode: continuous
     spark: "4.1"
     table_format_version: 1.12.0
-    runs: [20261125-014531-0ef754]
+    runs: [20261202-035923-547741]
   - workload: financial
     recipe: polaris-iceberg-spark-trino
     mode: continuous
     spark: "4.1"
     table_format_version: 1.12.0
-    runs: [20261125-010152-e620ee]
+    runs: [20261202-031623-868482]
+  - workload: financial
+    recipe: hive-iceberg-spark-trino
+    mode: loop
+    spark: "4.1"
+    table_format_version: 1.12.0
+    runs: [20261202-044011-d4b5aa]
+  - workload: financial
+    recipe: polaris-iceberg-spark-trino
+    mode: loop
+    spark: "4.1"
+    table_format_version: 1.12.0
+    runs: [20261202-055430-120851]

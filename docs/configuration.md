@@ -363,7 +363,7 @@ architecture:
       catalog_name: lakehouse
 
   pipeline:
-    mode: batch                       # batch | continuous
+    mode: batch                       # batch | continuous | loop (AML only: one pass per month, 3-45 cycles)
 
     # Iterative batch cycles. Runs N batch iterations where cycle 1
     # is full overwrite and cycles 2-N are incremental append/merge. Simulates
@@ -694,8 +694,8 @@ The legacy name `processing` is still accepted with a deprecation warning.
 | Field | Type | Default | Tier | Description |
 |---|---|---|---|---|
 | `architecture.pipeline.pattern` | one of `medallion`, `streaming`, `batch`, `custom` | `medallion` | advanced | **Deprecated; to be removed in a future release.** The stages are chosen by `pipeline.mode`. The only remaining effect is that `streaming` makes the auto-sizer give Spark 60% and datagen 40% of the CPU budget; any value other than `medallion` prints a warning. |
-| `architecture.pipeline.mode` | one of `batch`, `continuous` | `batch` | advanced | Pipeline execution mode: `batch` (sequential medallion jobs) or `continuous` (concurrent jobs over arriving data). `sustained` is accepted as a deprecated alias. The `--continuous` CLI flag overrides this. |
-| `architecture.pipeline.cycles` | integer | `1` | advanced | Batch iterations (1--50). Cycle 1 is full overwrite; cycles 2+ are incremental append/merge. Simulates multi-day lakehouse behavior. Only valid when `mode: batch`. See [Multi-Cycle Batch](#multi-cycle-batch). |
+| `architecture.pipeline.mode` | one of `batch`, `continuous`, `loop` | `batch` | advanced | Pipeline execution mode: `batch` (sequential medallion jobs), `continuous` (concurrent jobs over arriving data) or `loop` (the AML workload as one batch pipeline pass per month of a growing corpus; `cycles` is the number of months). `sustained` is accepted as a deprecated alias of `continuous`. The `--continuous` CLI flag overrides `batch`; a loop config refuses it. |
+| `architecture.pipeline.cycles` | integer | `1` | advanced | Batch iterations (1--50). Cycle 1 is full overwrite; cycles 2+ are incremental append/merge. Simulates multi-day lakehouse behavior. Only valid when `mode: batch` or `mode: loop`; a loop run takes 3 to 45. See [Multi-Cycle Batch](#multi-cycle-batch). |
 | `architecture.pipeline.pre_benchmark_maintenance` | boolean | `true` | advanced | Run table maintenance before the benchmark phase so QpH is measured against maintained tables. Iceberg: `expire_snapshots`, `remove_orphan_files` (never below 24 h 10 min) and compaction of silver and gold. Delta: `VACUUM` on Trino only; Delta `OPTIMIZE` is never run. All statements share one 30-minute budget; the first statement timeout or the deadline stops the rest, and the post-maintenance QpH is then not a measurement. |
 | `architecture.pipeline.continuous.bronze_trigger_interval` | string | `0 seconds` | advanced | Bronze streaming trigger interval. "0 seconds" (the default) starts the next micro-batch as soon as the last one finishes and new files exist; a positive interval holds bronze to that cadence, labelled beside freshness. With a trickle (`max_files_per_trigger`, `--skip-generate`), "0 seconds" becomes 30 seconds, the trickle's cadence, and the run says so. A whole number and seconds, minutes or hours; anything else is refused at load. |
 | `architecture.pipeline.continuous.silver_trigger_interval` | string | `0 seconds` | advanced | Silver streaming trigger interval. "0 seconds" (the default) starts the next micro-batch as soon as the last one finishes and bronze has committed more; a positive interval is labelled beside freshness. A whole number and seconds, minutes or hours. |
@@ -759,6 +759,9 @@ Advanced workload overrides. Most users should leave these at defaults and contr
 | `workload.tm_operations.max_alerts_per_customer` | integer | `50000` | advanced | Alerts replayed per customer; a hub customer's alerts past this are dispositioned over_capacity and counted in the report |
 | `workload.tm_operations.continuous_interval_seconds` | integer | `1800` | advanced | Continuous mode: seconds between operations passes. One pass costs minutes at scale 10, so running it every gold-refresh tick would wreck freshness |
 | `workload.tm_operations.counterparty_scenarios` | list | `["W1_connected_components", "W3_round_tripping", "W4_risk_propagation", "W17_layering_chain"]` | advanced | Scenarios declared to alert on counterparties as well as customers (graph overlays). An alert on a non-customer from any other scenario fails an invariant |
+| `workload.loop.seed` | integer | `7` | advanced | Seed of the loop's hash-based selections and of the model it trains |
+| `workload.loop.model.train_max_rows` | integer | `20000000` | advanced | Most rows a challenger trains on. Training keeps every alert the analysts escalated and samples the rest to fit; the record states the fraction kept when the cap binds |
+| `workload.loop.ml_alerts.share_of_rule_alerts` | number | `0.03` | advanced | Model alerts raised each month, as a share of that month's rule alerts. They go to customers no rule alerted that month, highest score first; 0 scores customers and raises none |
 
 ### Architecture -- Benchmark
 

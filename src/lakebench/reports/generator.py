@@ -652,7 +652,14 @@ class ReportGenerator:
         from lakebench.reports.scorecard import get_scorecard_block
 
         cs = metrics.config_snapshot or {}
-        mode = "Continuous" if self._is_sustained(metrics) else "Batch"
+        pb = metrics.pipeline_benchmark
+        mode = (
+            "Continuous"
+            if self._is_sustained(metrics)
+            else "Loop"
+            if pb and pb.pipeline_mode == "loop"
+            else "Batch"
+        )
         scale = cs.get("scale", "-")
         catalog = cs.get("catalog", "-")
         table_fmt = cs.get("table_format", "-")
@@ -815,6 +822,8 @@ class ReportGenerator:
         "silver": "#6366f1",
         "gold": "#eab308",
         "query": "#06b6d4",
+        "ml-detect": "#ec4899",
+        "train": "#10b981",
     }
 
     def _generate_bottleneck_section(self, metrics: PipelineMetrics) -> str:
@@ -1471,6 +1480,145 @@ class ReportGenerator:
             f"</svg>"
         )
 
+    # ------------------------------------------------------------------
+    # Loop mode: the iteration table and the curves over iterations
+    # ------------------------------------------------------------------
+
+    _LOOP_STAGE_COLORS = {
+        "bronze-verify": "bronze",
+        "silver-build": "silver",
+        "ml-detect": "ml-detect",
+        "gold-finalize": "gold",
+        "tag": "datagen",
+        "train": "train",
+    }
+
+    def _generate_loop_section(self, metrics: PipelineMetrics) -> str:
+        """The loop table (the terminal's columns and values), business
+        seconds per million rows by stage, and the alert volume per iteration.
+        Only a loop run has it."""
+        pb = metrics.pipeline_benchmark
+        if not pb or pb.pipeline_mode != "loop":
+            return ""
+        cycles = [c for c in metrics.cycles or [] if getattr(c, "loop", None)]
+        if not cycles:
+            return ""
+        from lakebench.metrics import loop_record as LR
+
+        e = _html_escape
+        names, rows, n_headline = LR.loop_table_rows(cycles)
+        head = "".join(
+            f'<th style="{"border-left: 2px solid var(--border);" if i == n_headline else ""}">'
+            f"{e(n)}</th>"
+            for i, n in enumerate(names)
+        )
+        body = "".join(
+            "<tr>"
+            + "".join(
+                f'<td style="{"border-left: 2px solid var(--border);" if i == n_headline else ""}">'
+                f"{e(v)}</td>"
+                for i, v in enumerate(row)
+            )
+            + "</tr>"
+            for row in rows
+        )
+        hint = "font-size: 0.8rem; color: var(--text-muted); margin-bottom: 0.75rem;"
+        table = f"""
+            <p style="{hint}">
+                One row per iteration. Month is the month the newest data falls in; the
+                months before it are complete. A dash is a value that was not measured.
+                Columns after the bar are business results: alerts raised, escalations and
+                pending alerts from the simulated investigation. ML is the number of
+                model alerts raised that iteration; model is the decision: v&lt;k&gt; for
+                a promotion, = for a kept model, a dash before the first.
+            </p>
+            <table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"""
+
+        systems = [(c.loop.get("system") or {}) for c in cycles]
+
+        # Business seconds per million history rows, one bar per iteration
+        # stacked by stage; the bar lengths share one scale.
+        bars = []
+        totals = []
+        for c, sys_ in zip(cycles, systems, strict=True):
+            mrows = (c.loop.get("history_rows") or 0) / 1e6
+            by_stage = ((sys_.get("spark") or {}).get("by_stage")) or {}
+            stages = {
+                name: st["seconds"] / mrows
+                for name, st in by_stage.items()
+                if mrows and st.get("load_class") == "business" and st.get("seconds") is not None
+            }
+            totals.append((sys_.get("normalised") or {}).get("business_seconds_per_mrow"))
+            bars.append((c.loop.get("k"), stages))
+        scale = max((sum(st.values()) for _, st in bars), default=0.0) or 1.0
+        bar_rows = ""
+        for (k, stages), total in zip(bars, totals, strict=True):
+            segments = "".join(
+                f'<div style="flex: {sec:.4f}; background: '
+                f"{self._STAGE_COLORS.get(self._LOOP_STAGE_COLORS.get(name, 'datagen'), '#94a3b8')}"
+                f'; height: 22px; min-width: 0;" title="{e(name)}: {sec:.1f} s per million rows">'
+                f"</div>"
+                for name, sec in stages.items()
+            )
+            width = sum(stages.values()) / scale * 100
+            shown = "-" if total is None else f"{total:.1f}"
+            bar_rows += (
+                '<div style="display: flex; align-items: center; margin-bottom: 0.3rem;">'
+                f'<span style="width: 5rem; font-size: 0.8rem;">iteration {e(str(k))}</span>'
+                f'<div style="flex: 1;"><div style="display: flex; width: {width:.1f}%; '
+                f'border-radius: 3px; overflow: hidden;">{segments}</div></div>'
+                f'<span style="width: 5rem; text-align: right; font-size: 0.8rem;">{shown}</span>'
+                "</div>"
+            )
+        legend = "".join(
+            f'<span style="display: inline-flex; align-items: center; margin-right: 1rem;">'
+            f'<span style="width: 12px; height: 12px; border-radius: 2px; margin-right: 0.3rem; '
+            f"display: inline-block; background: "
+            f'{self._STAGE_COLORS[color]};"></span>{e(name)}</span>'
+            for name, color in self._LOOP_STAGE_COLORS.items()
+        )
+        business = f"""
+            <h3>Business seconds per million history rows, by stage</h3>
+            <p style="{hint}">
+                Bars: normalised per million rows of silver history, split by stage; the
+                number at the right is the total. The other curves are in the loop table
+                above and on the Workload replay tab.
+            </p>
+            <div style="font-size: 0.75rem; color: var(--text-muted); margin-bottom: 0.5rem;">
+                {legend}
+            </div>
+            {bar_rows}"""
+
+        per_rule = [LR.alerts_by_rule(c) for c in cycles]
+        rules = sorted({r for counts in per_rule for r in counts})
+        iter_head = "".join(f"<th>{e(str(c.loop.get('k')))}</th>" for c in cycles)
+        rule_rows = "".join(
+            f"<tr><td>{e(rule)}</td>"
+            + "".join(f"<td>{counts[rule] if rule in counts else '-'}</td>" for counts in per_rule)
+            + "</tr>"
+            for rule in rules
+        )
+        alerts = f"""
+            <h3>Alerts per iteration by rule</h3>
+            <p style="{hint}">
+                Alerts each rule raised in each iteration's gold-finalize. ML1_model is the
+                model's alerts. A dash means the rule raised none in that iteration or none
+                was recorded.
+            </p>
+            <table>
+                <thead><tr><th>Rule</th>{iter_head}</tr></thead>
+                <tbody>{rule_rows}</tbody>
+            </table>"""
+
+        return f"""
+        <section>
+            <h2>Loop iterations</h2>
+            {table}
+            {business}
+            {alerts}
+        </section>
+        """
+
     def _generate_stability_section(self, metrics: PipelineMetrics) -> str:
         """Generate stability over time section (Layer 2, sustained mode only).
 
@@ -1667,6 +1815,7 @@ class ReportGenerator:
         maintenance_html = self._generate_maintenance_section(metrics)
         validity_html = self._generate_data_validity_section(metrics)
         stability_html = self._generate_stability_section(metrics)
+        loop_html = self._generate_loop_section(metrics)
         contention_html = self._generate_contention_section(metrics)
         overall_passed = fm.verdict == "PASSED"
         warnings = fm.warnings
@@ -1953,7 +2102,7 @@ class ReportGenerator:
 
         {contention_html}
 
-        {platform_html}
+        {loop_html}{platform_html}
 
         {config_html}
 
@@ -2000,23 +2149,58 @@ class ReportGenerator:
         except Exception:  # noqa: BLE001 - a tile grid must never break the page
             return ""
 
+    @staticmethod
+    def _loop_training_panel(record) -> str:
+        """The Training tab's panel, or "" when the record has none."""
+        from lakebench.reports.loop_training import build_loop_training, render_loop_training
+
+        try:
+            data = build_loop_training(record)
+            return render_loop_training(data) if data is not None else ""
+        except Exception:  # noqa: BLE001 - a tab must never break the page
+            return ""
+
     def _generate_view_shell(self, record, pace: Any) -> tuple[str, str, str, str]:
         """The Replay / Scorecard tab bar, the replay panel, and the opening
         and closing tags of the Scorecard panel. A record with no replay
         (reports/replay.py) gets none of it and the page is the scorecard
         alone. *pace* is the scorecard's Pace tile, for the replay headline."""
+        from lakebench.reports.loop_replay import build_loop_replay, render_loop_replay
         from lakebench.reports.replay import build_replay, render_replay
 
+        is_loop = (
+            record is not None
+            and (record.get("pipeline_benchmark") or {}).get("pipeline_mode") == "loop"
+        )
         try:
-            data = build_replay(record) if record is not None else None
+            if is_loop:
+                data = build_loop_replay(record)
+            else:
+                data = build_replay(record) if record is not None else None
         except Exception:  # noqa: BLE001 - a tab must never break the page
             data = None
         if data is None:
             return "", "", "", ""
+        try:
+            panel = render_loop_replay(data) if is_loop else render_replay(data, pace)
+        except Exception:  # noqa: BLE001 - a tab must never break the page
+            if not is_loop:
+                raise
+            return "", "", "", ""
+        training_tab = training_view = training_panel = ""
+        if is_loop:
+            training = self._loop_training_panel(record)
+            if training:
+                training_tab = (
+                    '<button type="button" role="tab" data-view="training">Training</button>'
+                )
+                training_view = "training:document.getElementById('lb-view-training'),"
+                training_panel = f'<div id="lb-view-training" hidden>{training}</div>'
         tabs = (
             '<nav class="lb-tabs" role="tablist">'
             '<button type="button" role="tab" data-view="replay">Workload replay</button>'
-            '<button type="button" role="tab" data-view="scorecard">Scorecard</button>'
+            + training_tab
+            + '<button type="button" role="tab" data-view="scorecard">Scorecard</button>'
             "</nav>"
             "<style>.lb-tabs{display:flex;gap:3px;margin:0 0 1.25rem;border-bottom:1px solid var(--border)}"
             ".lb-tabs button{font:inherit;font-weight:650;font-size:13px;padding:.7rem 1rem;border:0;"
@@ -2026,7 +2210,8 @@ class ReportGenerator:
         )
         script = (
             "<script>(function(){var v={replay:document.getElementById('lb-view-replay'),"
-            "scorecard:document.getElementById('lb-view-scorecard')},b=document.querySelectorAll("
+            + training_view
+            + "scorecard:document.getElementById('lb-view-scorecard')},b=document.querySelectorAll("
             "'.lb-tabs button');function show(n){for(var k in v)v[k].hidden=(k!==n);"
             "b.forEach(function(x){x.className=x.dataset.view===n?'on':''})}"
             "b.forEach(function(x){x.onclick=function(){show(x.dataset.view)}});show('replay')})();"
@@ -2034,7 +2219,7 @@ class ReportGenerator:
         )
         return (
             tabs,
-            f'<div id="lb-view-replay">{render_replay(data, pace)}</div>',
+            f'<div id="lb-view-replay">{panel}</div>{training_panel}',
             '<div id="lb-view-scorecard">',
             "</div>" + script,
         )
@@ -3803,6 +3988,16 @@ class ReportGenerator:
         sup = exp.get("support") or {}
         eff = exp.get("effective_maintenance") or {}
         rep = exp.get("repetitions") or {}
+        eff_reasons = list(eff.get("reasons") or [])
+        settings = exp.get("maintenance_settings") or "none"
+        pb = metrics.pipeline_benchmark
+        if pb and pb.pipeline_mode == "loop":
+            # Run-end maintenance is a batch step; a loop run maintains at the
+            # close of every iteration.
+            eff_reasons = [r for r in eff_reasons if "the run ended before maintenance" not in r]
+            settings = (
+                "maintenance runs at the close of each iteration and is shown in the Loop section"
+            )
 
         def comp(key: str) -> str:
             v = a.get(key) or {}
@@ -3838,14 +4033,14 @@ class ReportGenerator:
             (
                 "Maintenance (effective, what ran)",
                 f"{eff.get('id')} [{eff.get('detail_id') or ''}; {eff.get('basis') or ''}]"
-                + (f" -- {'; '.join(eff.get('reasons') or [])}" if eff.get("reasons") else ""),
+                + (f" -- {'; '.join(eff_reasons)}" if eff_reasons else ""),
             ),
             *(
                 [("Maintenance known limitations", "; ".join(eff["known_limitations"]))]
                 if eff.get("known_limitations")
                 else []
             ),
-            ("Maintenance settings", exp.get("maintenance_settings") or "none"),
+            ("Maintenance settings", settings),
             *(
                 [("In-stream QpH rounds", lim.get("benchmark_rounds"))]
                 if exp.get("mode") == "sustained"

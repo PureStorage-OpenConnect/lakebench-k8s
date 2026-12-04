@@ -1,4 +1,4 @@
-# Dependabot opens pull requests against the integration branch, never main.
+# Dependabot opens pull requests against main, the integration branch.
 #
 # Dependabot reads this file from the default branch, so it takes effect once
 # it reaches main.
@@ -14,8 +14,9 @@
 # bumped either. There is no cargo entry: datagen_rs/Cargo.lock is an input
 # of the datagen image and changes only with a rebuild.
 #
-# target-branch names the integration branch; change it here when that
-# branch is renamed (tests/test_community_files.py pins the value).
+# kubernetes is not bumped across a major version: its requirement is capped
+# below 37 in pyproject.toml because 37 has not been run through the release
+# matrix. Lift the cap in pyproject.toml and delete the ignore entry together.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -41,3 +42,5 @@ updates:
       - dependency-name: scikit-learn
       - dependency-name: joblib
       - dependency-name: threadpoolctl
+      - dependency-name: kubernetes
+        update-types: ["version-update:semver-major"]

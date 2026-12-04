@@ -142,13 +142,17 @@ def _distinct(values: Sequence[Any]) -> list[Any]:
 # ---------------------------------------------------------------------------
 
 
-def observe_corpus(cfg: Any, s3: Any, *, lineage_path: Path | None = None) -> dict[str, Any]:
+def observe_corpus(
+    cfg: Any, s3: Any, *, lineage_path: Path | None = None, loaded: int | None = None
+) -> dict[str, Any]:
     """The run-end corpus observation, as persisted in
     ``experiment_inputs.corpus_observation``: the marker set, series.json,
     the listing digest and the lineage resolved now, against the lineage
     table this Lakebench ships. Resolving it here and persisting it keeps
     id v2 a function of the record: a later build, or a later lineage row,
-    never moves a stored id. *s3* is an ``S3Client``. Never raises."""
+    never moves a stored id. *s3* is an ``S3Client``. *loaded* is a loop run's
+    loaded cycle count (its starting history and one slice per iteration); the
+    corpus's later cycles are then not expected. Never raises."""
     now = datetime.now(timezone.utc).isoformat()
     config_image = None
     try:
@@ -161,6 +165,7 @@ def observe_corpus(cfg: Any, s3: Any, *, lineage_path: Path | None = None) -> di
         if client is None:
             raise RuntimeError("the S3 client did not initialise")
         ms = read_corpus_markers(client, bucket, prefix)
+        ms.loaded = loaded
     except Exception as e:  # noqa: BLE001 -- recorded, never raised from a save
         ms = MarkerSet(error=f"corpus observation failed: {_reason(e)}")
     try:
@@ -212,7 +217,14 @@ def record_corpus_observation(run: Any, cfg: Any, s3: Any = None) -> None:
 
             s3c = cfg.platform.storage.s3
             s3 = s3_client_from_config(s3c)
-        inputs["corpus_observation"] = observe_corpus(cfg, s3)
+        loaded = None
+        if cfg.architecture.pipeline.mode.value == "loop":
+            from lakebench.metrics.loop_record import HISTORY_SLICES
+
+            # The loop loads its starting history and one slice per iteration,
+            # the count the scale ratio is judged against.
+            loaded = HISTORY_SLICES - 1 + len(getattr(run, "cycles", None) or [])
+        inputs["corpus_observation"] = observe_corpus(cfg, s3, loaded=loaded)
     except Exception as e:  # noqa: BLE001 -- evidence, never a save failure
         if not isinstance(inputs, dict):
             return
@@ -252,8 +264,9 @@ def marker_problems(markers: Mapping[str, Any], model_version: str | None) -> li
         problems.append(f"the corpus markers disagree on the cycle count ({declared})")
     else:
         n = declared[0]
+        loaded = markers.get("loaded_cycles")
         present = {c["cycle"] for c in cycles}
-        missing = sorted(set(range(n)) - present)
+        missing = sorted(set(range(loaded if isinstance(loaded, int) else n)) - present)
         extra = sorted(present - set(range(n)))
         if missing:
             problems.append(f"cycles {missing} have no corpus marker")

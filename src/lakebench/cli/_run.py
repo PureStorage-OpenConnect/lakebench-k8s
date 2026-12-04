@@ -1588,6 +1588,14 @@ def _cycle_series_record(cfg, *, marker: str, reused: bool) -> dict[str, Any]:
     from lakebench.config.c360_run import config_windows
 
     windows = config_windows(cfg)
+    if cfg.architecture.pipeline.mode == "loop":
+        # A loop run's corpus is always its sixty slices, whatever its
+        # iteration count.
+        from lakebench.config.c360_run import cycle_windows
+        from lakebench.metrics.loop_record import LOOP_SLICES
+
+        dg = cfg.architecture.workload.datagen
+        windows = cycle_windows(LOOP_SLICES, dg.timestamp_start, dg.timestamp_end)
     return {
         "marker": marker,
         "reused": reused,
@@ -2305,7 +2313,7 @@ def _run_once(
     run_id = _new_run_id()
     from lakebench.metrics import build_config_snapshot
 
-    config_snapshot = build_config_snapshot(cfg, run_mode="batch", config_path=config_file)
+    config_snapshot = build_config_snapshot(cfg, run_mode=_run_mode, config_path=config_file)
     if series is not None:
         # The bytes the series loaded, not the file as it is now (provenance
         # copies this hash at start_run).
@@ -2386,6 +2394,9 @@ def _run_once(
     _interrupted: dict | None = None
     # Set once the run has a cluster client; the storage multiple needs it.
     k8s = None
+    if _run_mode == "loop":
+        # The loop hooks' shared context, built before the cycle loop.
+        _loop_ctx: Any = None
 
     try:
         # Check Spark operator
@@ -2703,6 +2714,51 @@ def _run_once(
 
         _cycle_windows = config_windows(cfg)
 
+        if _run_mode == "loop":
+            from lakebench.cli._helpers import err_console
+            from lakebench.cli._loop import (
+                LoopContext,
+                loop_datagen,
+                loop_end,
+                loop_failed,
+                loop_finish,
+                loop_inbound,
+                loop_learning,
+                loop_stage_failed,
+            )
+            from lakebench.cli._loop_view import LoopView, live_wanted
+
+            def _set_inflight(job_type, state):
+                # What the interrupt handler reads: the running application
+                # (None clears it) and the stage it belongs to.
+                nonlocal _inflight, _inflight_state, _stage
+                if job_type is None:
+                    _inflight = None
+                    _inflight_state = None
+                    return
+                if _inflight is None or _inflight[0] != job_type:
+                    _inflight = (job_type, utc_now())
+                _inflight_state = state
+                _stage = f"loop:{job_type}"
+
+            _loop_ctx = LoopContext(
+                cfg=cfg,
+                k8s=k8s,
+                job_manager=job_manager,
+                monitor=monitor,
+                collector=collector,
+                metrics_storage=metrics_storage,
+                journal=j,
+                console=console,
+                interrupt=_interrupt,
+                run_id=run_id,
+                timeout=timeout,
+                stale_allowed=_cycle_stale_allowed,
+                stale_record=_cycle_stale_record,
+                set_inflight=_set_inflight,
+                view=LoopView(console, total_cycles, live=live_wanted(console, err_console)),
+            )
+
         for cycle_idx in range(total_cycles):
             _cycle_jobs: list[JobMetrics] = []
             _cycle_ts_start = ""
@@ -2725,6 +2781,18 @@ def _run_once(
                 print_info(
                     f"Datagen skipped (reusing the corpus): {_cycle_ts_start} to {_cycle_ts_end}"
                 )
+            elif _run_mode == "loop":
+                _stage = "datagen"
+                _loop_reason = loop_datagen(_loop_ctx, cycle_idx + 1)
+                if _loop_reason is not None:
+                    pipeline_success = False
+                    _pipeline_exit_code = loop_failed(_loop_ctx, cycle_idx + 1, _loop_reason)
+                    raise typer.Exit(_pipeline_exit_code)
+                _cycle_ts_start = _loop_ctx.datagen.timestamp_start
+                _cycle_ts_end = _loop_ctx.datagen.timestamp_end
+                _cycle_dg_elapsed = _loop_ctx.datagen.datagen_elapsed_seconds
+                _cycle_dg_start = _loop_ctx.datagen.datagen_start
+                _cycle_dg_end = _loop_ctx.datagen.datagen_end
             elif total_cycles > 1:
                 # Run datagen for this cycle's time window
                 try:
@@ -2828,28 +2896,54 @@ def _run_once(
                 stage_env = dict(cycle_env)
                 if force_rebuild and job_type == JobType.SILVER_BUILD:
                     stage_env["LB_FORCE_REBUILD"] = "1"
+                if _run_mode == "loop" and job_type == JobType.GOLD_FINALIZE:
+                    # The loop scores the new months before gold-finalize,
+                    # which raises the model's alerts from the scores.
+                    _stage = "loop ml-detect"
+                    _inbound = loop_inbound(_loop_ctx, cycle_idx + 1)
+                    if isinstance(_inbound, str):
+                        pipeline_success = False
+                        _pipeline_exit_code = loop_stage_failed(
+                            _loop_ctx, cycle_idx + 1, _inbound, _cycle_jobs
+                        )
+                        raise typer.Exit(_pipeline_exit_code)
+                    stage_env.update(_inbound)
+                    # ml-detect has finished: gold-finalize's window starts
+                    # here, not at ml-detect's start.
+                    job_start = utc_now()
 
                 # Submit job
                 _stage = stage_name
+                if _run_mode == "loop" and _loop_ctx.view:
+                    _loop_ctx.view.stage(job_type.value)
                 _interrupt.creating("SparkApplication", f"lakebench-{stage_name}")
                 job_status = job_manager.submit_job(job_type, cycle_env=stage_env)
                 _interrupt.submitted(job_status)
                 if job_status.state == JobState.FAILED:
                     print_error(f"Failed to submit job: {job_status.message}")
                     _end = utc_now()
-                    collector.record_job(
-                        JobMetrics(
-                            job_name=f"lakebench-{stage_name}",
-                            job_type=stage_name,
-                            start_time=job_start,
-                            end_time=_end,
-                            elapsed_seconds=(_end - job_start).total_seconds(),
-                            timing_source="submit_failed",
-                            success=False,
-                            error_message=job_status.message,
-                        )
+                    _submit_failed = JobMetrics(
+                        job_name=f"lakebench-{stage_name}",
+                        job_type=stage_name,
+                        start_time=job_start,
+                        end_time=_end,
+                        elapsed_seconds=(_end - job_start).total_seconds(),
+                        timing_source="submit_failed",
+                        success=False,
+                        error_message=job_status.message,
                     )
+                    collector.record_job(_submit_failed)
                     pipeline_success = False
+                    if _run_mode == "loop":
+                        _cycle_jobs.append(_submit_failed)
+                        raise typer.Exit(
+                            loop_stage_failed(
+                                _loop_ctx,
+                                cycle_idx + 1,
+                                f"{stage_name} could not be submitted: {job_status.message}",
+                                _cycle_jobs,
+                            )
+                        )
                     raise typer.Exit(ExitCode.FAILED)
 
                 print_success(f"Job submitted: lakebench-{stage_name}")
@@ -2886,6 +2980,8 @@ def _run_once(
                             console.print(f"  Running... (executors: {status.executor_count})")
                             _last_reported_executors = status.executor_count
                             _last_heartbeat = utc_now()
+                            if _run_mode == "loop" and _loop_ctx.view:
+                                _loop_ctx.view.detail(f"{status.executor_count} executors")
                         elif (utc_now() - _last_heartbeat).total_seconds() >= 60:
                             console.print(f"  Running... ({int(elapsed)}s elapsed)")
                             _last_heartbeat = utc_now()
@@ -3050,6 +3146,15 @@ def _run_once(
                             details={"stage": stage_name, "success": False, "refused": True},
                         )
                         pipeline_success = False
+                        if _run_mode == "loop":
+                            # The iteration still leaves its record; a refusal
+                            # exits 2, not the loop's failure code.
+                            loop_stage_failed(
+                                _loop_ctx,
+                                cycle_idx + 1,
+                                f"{stage_name} refused a protected AML corpus: {_protected}",
+                                _cycle_jobs,
+                            )
                         raise typer.Exit(ExitCode.USAGE)
                     print_error(f"{stage_name} failed: {result.message}{_retry_note(job_metrics)}")
                     if result.driver_logs:
@@ -3070,6 +3175,15 @@ def _run_once(
                         },
                     )
                     pipeline_success = False
+                    if _run_mode == "loop":
+                        raise typer.Exit(
+                            loop_stage_failed(
+                                _loop_ctx,
+                                cycle_idx + 1,
+                                f"{stage_name} failed: {job_metrics.error_message or result.message}",
+                                _cycle_jobs,
+                            )
+                        )
                     raise typer.Exit(ExitCode.FAILED)
 
             # A multi-cycle run records each cycle's metrics after its stages.
@@ -3095,6 +3209,18 @@ def _run_once(
                 if collector.current_run is not None:
                     collector.current_run.cycles.append(_cm)
 
+            if _run_mode == "loop":
+                _stage = "loop gates"
+                _loop_reason = loop_learning(_loop_ctx, cycle_idx + 1)
+                if _loop_reason is None and cycle_idx == total_cycles - 1:
+                    _stage = "loop finish"
+                    _loop_reason = loop_finish(_loop_ctx)
+                    benchmark_qph = _loop_ctx.benchmark_qph
+                if _loop_reason is not None:
+                    pipeline_success = False
+                    _pipeline_exit_code = loop_failed(_loop_ctx, cycle_idx + 1, _loop_reason)
+                    raise typer.Exit(_pipeline_exit_code)
+
         if not pipeline_success:
             # A cycle's datagen failed or was refused: the corpus is half
             # built or replaced, so no maintenance or benchmark runs on it.
@@ -3119,6 +3245,11 @@ def _run_once(
                 "total_seconds": total_time,
             },
         )
+
+        if _run_mode == "loop":
+            # The benchmark and the scoring ran after the last iteration
+            # (cli/_loop.py); the batch post-cycle block does not apply.
+            return
 
         # Fold financial recall scoring into the batch run so the scorecard
         # shows real recall/precision, not just alert counts. Only
@@ -3703,6 +3834,8 @@ def _run_once(
         # A signal from here on does not stop the record being written (a
         # third one still does, cli/_interrupt.py).
         _interrupt.begin_seal()
+        if _run_mode == "loop" and _loop_ctx is not None:
+            loop_end(_loop_ctx, interrupted=_interrupted)
         # -- Phase 7/7: Results ----------------------------------------------------
         console.print()
         console.print("[bold dim]Phase 7/7: Results[/bold dim]")
@@ -3832,6 +3965,10 @@ def _run_once(
                 pipeline_success = apply_save_gate(run_metrics, pipeline_success, print_error)
                 if pipeline_success:
                     _print_pipeline_scorecard(pb, results, _datagen_elapsed, benchmark_qph)
+                    if _run_mode == "loop":
+                        from lakebench.cli._loop import print_loop_table
+
+                        print_loop_table(console, run_metrics)
             except Exception as e:
                 console.print(f"  [yellow]Could not build pipeline benchmark: {e}[/yellow]")
                 # Fallback summary if scorecard build failed

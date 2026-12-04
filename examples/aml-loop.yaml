@@ -1,0 +1,90 @@
+# Recipe: polaris-iceberg-spark-trino  (schema: financial, pipeline.mode: loop)
+#
+# The AML workload run as a loop: a starting history of 16 slices (about 16
+# months), then one iteration per month. Each iteration runs the whole
+# pipeline over the new month, and one benchmark runs after the last
+# iteration. `cycles` is the number of iterations, 3 to 45. Observability is
+# on so the run records the platform's behaviour as the history grows.
+#
+# A rerun on the same deployment needs `lakebench run --regenerate`: bronze
+# holds the previous run's slices.
+
+name: aml-loop
+recipe: polaris-iceberg-spark-trino
+
+images:
+  spark: apache/spark:4.1.4-python3
+  postgres: postgres:18
+  polaris: apache/polaris:1.9.0
+  polaris_admin_tool: apache/polaris-admin-tool:1.9.0
+  pull_policy: Always
+
+platform:
+  kubernetes:
+    namespace: aml-loop
+    create_namespace: true
+
+  storage:
+    s3:
+      endpoint: <YOUR_S3_ENDPOINT>
+      region: us-east-1
+      path_style: true
+      access_key: <YOUR_S3_ACCESS_KEY>
+      secret_key: <YOUR_S3_SECRET_KEY>
+      buckets:
+        bronze: aml-loop-bronze
+        silver: aml-loop-silver
+        gold: aml-loop-gold
+
+    scratch:
+      enabled: true
+      # Autosizer picks per-job scratch sizes: silver-build 300Gi, and the
+      # financial profile raises bronze-verify to 500Gi.
+      storage_class: <YOUR_SCRATCH_STORAGE_CLASS>
+
+  compute:
+    postgres:
+      storage: 10Gi
+      storage_class: <YOUR_DB_STORAGE_CLASS>
+
+architecture:
+  catalog:
+    type: polaris
+    # polaris.client_secret is optional: deploy generates one per deployment
+    # and stores it in the Secret lakebench-polaris-client.
+
+  pipeline:
+    mode: loop
+    cycles: 12                   # iterations: one month each after the 16-month starting history
+
+  tables:
+    bronze: default.pacs008_raw
+    silver: silver.transactions
+    silver_entities: silver.entities
+    silver_accounts: silver.accounts
+    silver_counterparty_edges: silver.counterparty_edges
+    gold: gold.daily_dashboards
+    gold_alerts: gold.alerts
+    gold_risk_scores: gold.risk_scores
+    gold_entity_clusters: gold.entity_clusters
+    gold_daily_dashboards: gold.daily_dashboards
+
+  query_engine:
+    type: trino
+
+  benchmark:
+    investigator_sessions: 8     # run in every iteration
+
+observability:
+  enabled: true
+
+workload:
+  schema: financial              # <-- routes datagen + pipeline scripts
+  loop: {}                       # every setting has a default
+  datagen:
+    scale: 1                     # ~10 GB pacs.008 baseline
+    file_size: 64mb
+    # The financial generator ignores these (the corpus is a fixed 60
+    # months); they set only silver's data clock.
+    timestamp_start: "2024-01-01"
+    timestamp_end: "2025-01-01"

@@ -30,6 +30,13 @@ from lakebench.aml.rule_meta import RULE_TARGET_TYPOLOGY
 # authoritative mapping; `manifest.workload` is category-level context.
 RULE_TARGETS: dict[str, str | None] = dict(RULE_TARGET_TYPOLOGY)
 
+# The rules only a loop run raises: its model's alerts. A None target is an
+# attribute rule with no planted typology, the way the screening rules'
+# alerts on customers are not tied to one: the scorer counts its alerts with
+# the others and designates nothing to it. Kept apart from RULE_TARGETS so a
+# batch or continuous run never expects it.
+LOOP_RULE_TARGETS: dict[str, str | None] = {"ML1_model": None}
+
 
 # Planted typologies that no current W-rule targets. Explicitly listed
 # so a downstream consumer can distinguish "we plant this but no

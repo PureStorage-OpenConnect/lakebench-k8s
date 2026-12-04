@@ -101,10 +101,15 @@ def build_profiles(spark):
     (tests/spark/test_parity_guard_mutations.py)."""
     import silver_stream_financial as ss
 
-    # Build a shared bronze corpus: 13 transactions among six entities;
+    # Build a shared bronze corpus: 15 transactions among six entities;
     # amounts spread enough that stddev is non-zero. A, Z, B and Y both send
     # and receive (T9 to T11); C only sends; R only receives, in both
     # micro-batches, so its never-used send side meets the UPDATE branch.
+    # First-seen time: Y's earliest activity in batch 0 is a receive (T3)
+    # and it sends later in that batch (T14), so the INSERT must take the
+    # earlier receive time. B's batch 1 holds a late receive (T15) earlier
+    # than its stored first_seen (T4) and a later send (T6), so the UPDATE
+    # must take the receive time; a send-first coalesce takes the later send.
     base = datetime(2024, 6, 1)
     batch0 = [
         _row("T1", "A", "Z", base + timedelta(days=0), "100.00"),
@@ -113,6 +118,7 @@ def build_profiles(spark):
         _row("T4", "B", "Z", base + timedelta(days=3), "50.00"),
         _row("T5", "B", "Y", base + timedelta(days=4), "75.00"),
         _row("T12", "A", "R", base + timedelta(days=4, hours=6), "20.00"),
+        _row("T14", "Y", "R", base + timedelta(days=3, hours=12), "40.00"),
     ]
     batch1 = [
         _row("T6", "B", "Z", base + timedelta(days=5), "300.00"),
@@ -122,6 +128,7 @@ def build_profiles(spark):
         _row("T10", "Y", "B", base + timedelta(days=9), "90.00"),
         _row("T11", "Z", "Y", base + timedelta(days=10), "45.00"),
         _row("T13", "C", "R", base + timedelta(days=11), "30.00"),
+        _row("T15", "Y", "B", base + timedelta(days=2, hours=12), "80.00"),
     ]
     corpus = batch0 + batch1
     bronze = spark.createDataFrame(corpus, PACS_SCHEMA)

@@ -316,6 +316,8 @@ def main() -> None:
 
         cleanup_w1_checkpoints(spark)
 
+    _write_loop_ml_alerts(spark, txns)
+
     # The operations layer on this cycle's alerts. Never raises; a
     # failure is logged as the 'workflow' invariant, which fails the run.
     from tm_operations import run_tm_operations
@@ -866,6 +868,27 @@ def _write_rule_alerts(spark, alerts, rule_id: str, alert_count: int, spans=None
             spark.sql(f"INSERT INTO {CATALOG}.{GOLD_ALERTS} SELECT * FROM {tmp_view}")
     finally:
         spark.catalog.dropTempView(tmp_view)
+
+
+def _write_loop_ml_alerts(spark, txns) -> None:
+    """In a loop run that scored this iteration's months, add the model's alerts
+    to gold.alerts after the rules'. ``LB_LOOP_ML_ALERTS`` names the scores
+    table; unset, as in every batch and continuous run, nothing happens."""
+    table = env("LB_LOOP_ML_ALERTS", "")
+    if not table:
+        return
+    from loop_alerts import write_ml_alerts
+
+    write_ml_alerts(
+        spark,
+        txns,
+        table,
+        RUN_ID,
+        env("LB_LOOP_RUN_ID"),
+        int(env("LB_LOOP_ITERATION")),
+        json.loads(env("LB_LOOP_CONFIG_JSON", "{}")),
+        write_fn=_write_rule_alerts,
+    )
 
 
 def _write_detection_status(spark, status_rows: list, run_id: str) -> None:

@@ -135,6 +135,23 @@ manifest is `lakebench-output/series/<id>.json`. The refused combinations
 and exit codes are under "Repeating a run" in
 [CLI Reference](cli-reference.md#run).
 
+## Loop mode (AML)
+
+`pipeline.mode: loop` runs the AML batch pipeline once per month over a corpus
+that grows by one month per iteration (`cycles` 3 to 45), training and
+promoting a model along the way:
+
+```bash
+lakebench run examples/aml-loop.yaml --yes
+```
+
+The run generates each iteration's slices itself; a rerun on the same
+deployment adds `--regenerate`. It prints each iteration's row of the loop
+table as the iteration ends, and on a terminal keeps a panel at the bottom of
+the screen with the running stage and the curves. Requirements, refused flags,
+exit codes and how to read the curves are in
+[AML spec 4.6](benchmarks/aml/loop.md#46-loop-mode).
+
 ## Continuous Mode
 
 Set continuous mode in the config, or pass `--continuous` for one run:

@@ -131,6 +131,12 @@ SCRIPT_MAPS: dict[str, tuple[ScriptSource, ...]] = {
         # detection_rules imports its pure rule metadata from here; it ships
         # flat because the Spark image has no lakebench install.
         _src("aml/rule_meta.py"),
+        # The loop's shared helpers, the features its training scores with,
+        # the model alerts gold-finalize writes, the incremental engine its
+        # gold stage carries across iterations, and the one expire statement
+        # the loop's cleanup runs, which ships flat for the same reason.
+        *_scripts("loop_common.py", "loop_features.py", "loop_alerts.py", "loop_incremental.py"),
+        _src("modules/table_formats/iceberg/maintenance.py"),
     ),
     "aml-jobs": _scripts(
         "bronze_verify_financial.py",
@@ -139,6 +145,12 @@ SCRIPT_MAPS: dict[str, tuple[ScriptSource, ...]] = {
         "bronze_ingest_financial.py",
         "silver_stream_financial.py",
         "gold_refresh_financial.py",
+        "loop_silver_financial.py",
+        "loop_gold_financial.py",
+        "loop_ml_detect.py",
+        "loop_tag.py",
+        "loop_train.py",
+        "loop_cleanup.py",
     ),
     # The reference detector and the pre-registered gate. reference_score,
     # fidelity_gate and the seed guard live outside spark/scripts (they are
@@ -182,6 +194,10 @@ MOUNTS_BY_JOB_TYPE: dict[JobType, tuple[str, ...]] = {
     JobType.SILVER_STREAM: ROLES,
     JobType.GOLD_REFRESH: ROLES,
     JobType.SCORE_FINANCIAL_REFERENCE: ROLES,
+    JobType.LOOP_ML_DETECT: ROLES,
+    JobType.LOOP_TAG: ROLES,
+    JobType.LOOP_TRAIN: ROLES,
+    JobType.LOOP_CLEANUP: ROLES,
 }
 
 

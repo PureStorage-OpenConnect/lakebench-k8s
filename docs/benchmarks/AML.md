@@ -17,7 +17,7 @@ describes the code of this release. For how to read the scores, see
 1. [Purpose and scope](#1-purpose-and-scope)
 2. [Data model](aml/data-model.md)
 3. Data generation: [generator, scale, delivery, content](aml/generation.md) (3.1, 3.2, 3.4, 3.5, 3.7); [seed policy](aml/seed-policy.md) (3.3); [typologies and planting](aml/typologies.md) (3.6, 3.8, 3.9)
-4. Pipeline: [batch, continuous, out-of-run commands, tick records](aml/pipeline.md) (4.1, 4.3, 4.4, 4.5); [detection rules](aml/rules.md) (4.2)
+4. Pipeline: [batch, continuous, out-of-run commands, tick records](aml/pipeline.md) (4.1, 4.3, 4.4, 4.5); [detection rules](aml/rules.md) (4.2); [loop mode](aml/loop.md) (4.6)
 5. [Correctness contract](aml/correctness.md)
 6. [Query set](aml/queries.md)
 7. [Execution rules](aml/execution-rules.md)
@@ -35,6 +35,7 @@ a known system), the workload measures:
 |---|---|
 | Batch | time to turn a fixed raw corpus into queryable gold (`time_to_value_seconds`); data volume and requested compute used; query-set speed (`composite_qph`) |
 | Continuous | gold staleness while datagen writes at the scale's offered load (`data_freshness_seconds`); time from a planted pattern's payments landing to its alert (`time_to_detect_seconds`); the ingest rate bronze holds; QpH while tables are written |
+| Loop | per month of a growing history: business seconds per million history rows, investigator query p50, maintenance seconds and metadata bytes per GB; compares only with another loop run ([4.6](aml/loop.md#46-loop-mode)) |
 
 Figures are valid only when the verdict passes
 ([5](aml/correctness.md#5-correctness-contract)); the conditions for comparing
@@ -69,7 +70,7 @@ What it does not claim:
 
 ## 11. Supported compositions
 
-AML runs on Iceberg with a Trino query engine only, in batch and continuous.
+AML runs on Iceberg with a Trino query engine only, in batch, continuous and loop.
 Recall and precision are scored with SQL on Trino, so a financial config on
 any other query engine is refused at load.
 
@@ -89,8 +90,9 @@ it lists; every other valid combination is unverified.
   image.
 - The release matrix's AML rows: batch
   hive-iceberg-spark-trino at scale 1 and 10, batch
-  polaris-iceberg-spark-trino, continuous hive-iceberg-spark-trino and
-  continuous polaris-iceberg-spark-trino.
+  polaris-iceberg-spark-trino, continuous hive-iceberg-spark-trino,
+  continuous polaris-iceberg-spark-trino, and loop on both
+  hive-iceberg-spark-trino and polaris-iceberg-spark-trino.
 - Continuous mode runs W2, W3, W4, W5 (transaction screen only, no rescreen),
   W6 and W17 on every recipe.
 - `--local` is refused for AML; local mode runs Customer 360 batch only.

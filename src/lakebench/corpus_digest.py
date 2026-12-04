@@ -160,7 +160,9 @@ def listing_digest(client: Any, bucket: str, prefix: str) -> str | None:
     return listing_sha256(objects) if objects else None
 
 
-def corpus_series_sha256(markers: Mapping[int, Sequence[Mapping[str, Any]]]) -> str | None:
+def corpus_series_sha256(
+    markers: Mapping[int, Sequence[Mapping[str, Any]]], loaded: int | None = None
+) -> str | None:
     """The sha256 hex of ``["h0","h1",...]``, the per-cycle
     ``corpus_args_sha256`` values in cycle order (for one cycle, the hash of
     ``["h0"]``, never ``h0`` itself).
@@ -171,7 +173,9 @@ def corpus_series_sha256(markers: Mapping[int, Sequence[Mapping[str, Any]]]) -> 
     cycle's nodes are not exactly ``0..total_nodes-1`` (one ``total_nodes``
     value per cycle), any marker lacks a hash, or the nodes of one cycle
     disagree on it. The reasons are ``marker_problems``' job; this only
-    refuses to hash an incomplete or mixed corpus.
+    refuses to hash an incomplete or mixed corpus. *loaded* is for a loop run,
+    which loads only the first *loaded* of the corpus's cycles: those are the
+    cycles that must be present and are hashed.
     """
     if not markers:
         return None
@@ -181,10 +185,11 @@ def corpus_series_sha256(markers: Mapping[int, Sequence[Mapping[str, Any]]]) -> 
     cycles = _positive_int(declared[0])
     if cycles is None:
         return None
-    if sorted(markers) != list(range(cycles)):
+    expected = cycles if loaded is None else loaded
+    if sorted(markers) != list(range(expected)):
         return None
     hashes: list[str] = []
-    for cycle in range(cycles):
+    for cycle in range(expected):
         ms = markers[cycle]
         totals = distinct(m.get("total_nodes") for m in ms)
         if len(totals) != 1:
@@ -229,6 +234,9 @@ class MarkerSet:
     unreadable_format: int = 0
     series_check: str | None = None
     error: str | None = None
+    #: A loop run's loaded cycles: the corpus holds more than the run loaded.
+    #: None for every other run, and then not persisted.
+    loaded: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """The persisted form: per cycle the nodes found
@@ -255,7 +263,8 @@ class MarkerSet:
             "cycles": cycles,
             "completed_first": first,
             "completed_last": last,
-            "corpus_series_sha256": corpus_series_sha256(self.markers),
+            "corpus_series_sha256": corpus_series_sha256(self.markers, self.loaded),
+            **({"loaded_cycles": self.loaded} if self.loaded is not None else {}),
             "objects": self.objects,
             "problems": list(self.problems),
             "unreadable_format": self.unreadable_format,

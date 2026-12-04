@@ -76,3 +76,48 @@ def test_other_calls_still_parse_timestamps():
     s3.raw_client.meta.events.register("before-send.s3.ListObjectsV2", answer)
     obj = s3.raw_client.list_objects_v2(Bucket="b")["Contents"][0]
     assert isinstance(obj["LastModified"], datetime)
+
+
+def test_a_tuple_prefix_leaves_out_every_prefix_in_it():
+    seen: list = []
+    keys = {
+        "d/1": 3,
+        "d/2": 5,
+        "_checkpoints/incremental/p": 11,
+        "_ml_loop/runs/r/periods.json": 100,
+    }
+    s3 = _client(keys, seen)
+    with patch.object(S3Client, "bucket_exists", return_value=True):
+        info = s3.get_bucket_size("b", exclude_prefix=("_checkpoints/incremental/", "_ml_loop/"))
+    assert (info.object_count, info.size_bytes) == (2, 8)
+    assert len(seen) == 4
+
+
+def test_the_gold_figure_of_a_run_that_wrote_no_loop_prefix_is_the_same_with_the_tuple():
+    from lakebench.metrics.collector import GOLD_INCREMENTAL_PREFIX
+
+    keys = {"gold/a": 3, "gold/b": 5, f"{GOLD_INCREMENTAL_PREFIX}app/p": 1000}
+    with patch.object(S3Client, "bucket_exists", return_value=True):
+        single = _client(keys, []).get_bucket_size("b", exclude_prefix=GOLD_INCREMENTAL_PREFIX)
+        both = _client(keys, []).get_bucket_size(
+            "b", exclude_prefix=(GOLD_INCREMENTAL_PREFIX, "_ml_loop/")
+        )
+    assert (
+        (single.object_count, single.size_bytes) == (both.object_count, both.size_bytes) == (2, 8)
+    )
+
+
+def test_the_collector_leaves_the_loop_prefix_out_of_gold_alone():
+    from lakebench.metrics.collector import GOLD_INCREMENTAL_PREFIX, MetricsCollector
+
+    keys = {"d/1": 3, "_ml_loop/runs/r/periods.json": 100, f"{GOLD_INCREMENTAL_PREFIX}p": 1000}
+    s3 = _client(keys, [])
+    collector = MetricsCollector()
+    collector.start_run("r", "d", {})
+    with patch.object(S3Client, "bucket_exists", return_value=True):
+        collector.record_actual_sizes(s3, "bronze", "silver", "gold")
+    run = collector.current_run
+    # Gold counts its tables only; the other layers count every object.
+    assert run.gold_size_gb * 1024**3 == 3
+    assert run.bronze_size_gb * 1024**3 == 1103
+    assert run.silver_size_gb * 1024**3 == 1103

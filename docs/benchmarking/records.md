@@ -34,6 +34,7 @@ Each run saves `lakebench-output/runs/run-<id>/metrics.json`:
 }
 ```
 
+- A loop run adds an optional top-level `loop` block (status, summary, cleanup) and `cycles[k].loop` per iteration ([AML spec 4.6](../benchmarks/aml/loop.md#46-loop-mode)).
 - `maintenance_policy_id` names the table-maintenance policy. The experiment block's `lakebench` copy carries the code fields, `deps` and `images_observed`; the other `provenance` fields are not copied.
 - `deps.pinset_sha256` is part of the experiment identity.
 - Observed image digests are an architecture key, compared per role both runs observed. A role seen by one run only, or a run that observed none, is not a difference.

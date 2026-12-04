@@ -16,6 +16,7 @@ from lakebench.metrics.io import (
     BASIS_SPARK_WRITE,
     REASON_EXECUTOR_IO,
     REASON_ICEBERG_READS,
+    _reads_a_table,
     build_io,
 )
 from lakebench.modules.pipeline_engines.spark import jmx_exporter
@@ -292,3 +293,22 @@ def test_executor_counters_above_the_drivers_total_are_a_problem() -> None:
     rec = _with_driver(_record("delta", _block()), {"silver": (300, "true")})
     io = build_io(rec)
     assert any("spark silver" in p and "exceed" in p for p in io["problems"])
+
+
+def test_a_loop_runs_silver_as_a_batch_run_does() -> None:
+    """A loop run's silver reads bronze's raw Parquet, like batch, so its
+    read is not marked as an Iceberg table read."""
+    for mode in ("batch", "loop"):
+        rec = _record("iceberg", _block())
+        rec["pipeline_benchmark"]["pipeline_mode"] = mode
+        silver = [
+            i
+            for i in build_io(rec)["intervals"]
+            if i["source"] == "spark" and i["stage"] == "silver"
+        ]
+        assert sum(i["read_bytes"] for i in silver) == 1000
+    assert [_reads_a_table("silver", m) for m in ("batch", "loop", "sustained")] == [
+        False,
+        False,
+        True,
+    ]

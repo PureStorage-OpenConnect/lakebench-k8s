@@ -386,7 +386,7 @@ class S3Client:
         return has_user_objects(self._client, bucket_name, prefix)
 
     def get_bucket_size(
-        self, bucket_name: str, prefix: str = "", exclude_prefix: str = ""
+        self, bucket_name: str, prefix: str = "", exclude_prefix: str | tuple[str, ...] = ""
     ) -> BucketInfo:
         """Total size and count of every object, paginating the whole listing.
 
@@ -395,7 +395,8 @@ class S3Client:
         Args:
             bucket_name: Name of the bucket
             prefix: Optional key prefix to filter by
-            exclude_prefix: Optional key prefix left out of the count
+            exclude_prefix: Optional key prefix, or a tuple of them, left out of the
+                count
 
         Returns:
             BucketInfo with accurate ``object_count`` and ``size_bytes``

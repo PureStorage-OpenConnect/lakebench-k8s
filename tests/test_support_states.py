@@ -53,6 +53,18 @@ def test_matrix_covers_every_workload_recipe_mode_and_refuses_only_aml_off_icebe
             assert r["state"] == support.UNVERIFIED, r
 
 
+@pytest.mark.parametrize("recipe", ["hive-iceberg-spark-trino", "polaris-iceberg-spark-trino"])
+def test_loop_is_an_unverified_aml_mode_until_a_run_is_listed(recipe):
+    rows = {(r["recipe"], r["workload"], r["mode"]): r for r in support.support_matrix(record={})}
+    row = rows[(recipe, "financial", "loop")]
+    assert row["state"] == support.UNVERIFIED
+    assert row["basis"] == "in this release's validation matrix; no validation run is listed yet"
+    assert ("financial", "loop", recipe) in support.RELEASE_MATRIX_VERSIONS
+    assert support.canonical_mode("loop") == "loop"
+    # Customer 360 has no loop mode: it gets no loop column.
+    assert not any(r["workload"] == "customer360" and r["mode"] == "loop" for r in rows.values())
+
+
 def test_aml_continuous_rule_note_matches_the_gold_refresh_script():
     src = (REPO / "src/lakebench/spark/scripts/gold_refresh_financial.py").read_text()
     consts = {
