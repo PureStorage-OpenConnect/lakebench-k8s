@@ -160,12 +160,15 @@ bars split by stage, and the alerts per rule per iteration:
 - `growth` and `slope` in `loop.summary` leave out iteration 1, which carries
   the starting history.
 
-Run-to-run noise was measured by repeating the same four-iteration, scale 1
-configuration on one deployment. Between repeats, business seconds moved
-0.5 to 2.9%, maintenance seconds per GB 0.7 to 1.7% and investigator p50 4 to
-9%. Metadata bytes per GB moved 1.7 to 2.7% on Hive. The first iteration of a
-fresh deployment is noisier: investigator p50 moved 28% there. Treat a move
-inside these bands as noise. On Polaris, a rerun on the same deployment keeps
+Run-to-run noise was measured by running the same four-iteration, scale 1
+configuration four times on one Hive deployment and four times on one Polaris
+deployment. The spread is half the range of the four runs over their mean, at
+each iteration. Business seconds spread 0.5 to 2.9%, maintenance seconds per GB
+0.7 to 1.7% and investigator p50 4 to 9%. Metadata bytes per GB spread 1.7 to
+2.7% on Hive. One outlier is left out of those bands: investigator p50 at the
+first iteration of the first run on the new Polaris deployment was 14.6 s,
+against 8.8 to 9.4 s on the three reruns. Treat a move inside these bands as
+noise. On Polaris, a rerun on the same deployment keeps
 the previous run's table metadata files under the table location, because
 Polaris refuses PURGE and drops are plain drops. The storage listing counts
 them, so metadata bytes per GB is not comparable across reruns on one Polaris
@@ -212,9 +215,10 @@ million rows. A run longer than twelve iterations was not tested.
   48.8 GB. A 45-iteration run projects to about 113 GB.
 - Gold physical size grew from 1.4 to 18.8 GB, mostly snapshots the iteration
   tags keep until cleanup. Its current data grew from 1.1 to 2.0 GB.
-- Gold-finalize took 660 s at iteration 2 and 857 s at iteration 12, growing
-  20 to 35 s per iteration from the rules that still read all of silver and the
-  operations layer. If that holds, about 1,800 s by iteration 45.
+- Gold-finalize took 660 s at iteration 2 and 857 s at iteration 12, about
+  20 s more per iteration on a straight-line fit (single steps ranged from
+  4 s less to 58 s more), from the rules that still read all of silver and the
+  operations layer. If that holds, about 1,500 s by iteration 45.
 - Model scoring took 195 to 209 s per iteration from iteration 3 and does not
   grow with history: it computes features only for the months it scores.
 - Training took 288 s at iteration 2 and 768 s at iteration 12 and was still
