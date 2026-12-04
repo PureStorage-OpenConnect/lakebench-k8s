@@ -27,7 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Every recipe defaults to Spark `apache/spark:4.1.4-python3` (was 4.1.3).** It carries the same Hadoop, Parquet and Jackson as 4.1.3. Pin `images.spark: apache/spark:4.1.3-python3` to keep the old image.
 - **The Spark Operator chart a fresh `admin install` uses moves to 2.6.0 (was 2.5.1).** An installed operator keeps its version; `lakebench admin install` upgrading a 2.5.1 release to 2.6.0 now also sets the webhook leader-election durations the 2.6.0 chart requires. Pin `platform.compute.spark.operator.version: "2.5.1"` to keep the old chart.
 - **The Trino recipes default to Trino 484 (was 483).** 484 ships a different container base image and turns on Parquet selected-position pushdown and column-index filtering by default, so query timings can differ from 483 runs; compare new runs with new runs. Pin `images.trino: trinodb/trino:483` to keep the old image.
-- **The Polaris recipes default to Polaris 1.9.0 and its admin tool (was 1.8.0).** 1.9.0 requires its own JDBC schema version and checks table locations more strictly, so a Polaris Postgres created by Polaris 1.8.0 (Lakebench 1.7.x) must be redeployed. Pin `images.polaris` and `images.polaris_admin_tool` to 1.8.0 to keep the old release.
+- **The Polaris recipes default to Polaris 1.9.0 and its admin tool (was 1.8.0).** 1.9.0 requires JDBC schema version 6 and checks table locations more strictly; a Polaris Postgres first bootstrapped by Polaris 1.8.0 is already at version 6, but one first bootstrapped by Polaris 1.7.0 or earlier (Lakebench 1.7.1 and earlier) must be redeployed. Pin `images.polaris` and `images.polaris_admin_tool` to 1.8.0 to keep the old release.
 - **Default observability images move to Prometheus v3.16.0 (was v3.15.0), Grafana 13.3.2 (was 13.2.3) and Pushgateway v1.11.5 (was v1.11.4).** Run records name the image each run used; pin the old tags in `observability.*_image` to keep them.
 
 ### Fixed
@@ -475,17 +475,17 @@ One line per breaking change. The entries after them give the detail.
 - **AML benchmark specification.** `docs/benchmarks/AML.md` publishes the AML workload's data model, seed policy, pipeline, detection rules, correctness contract, query set, metrics and scoring rules.
 - **`scripts/gen_docs.py`** regenerates every generated docs block in one command; `--check` exits 1 when any is stale.
 - **`LB_EXIT_PATH_FILE`.** When set, `lakebench` appends `<code> <path>...` to that file as it exits, so scripts can tell refusals apart without reading message text.
-- **AML batch runs record their alert set.** Gold-finalize fingerprints alerts over `(rule_id, entity_id, alert_ts)`. Two runs whose alert sets differ are not comparable. See [aml-scoring.md](docs/aml-scoring.md#the-alert-set-are-two-runs-alerts-the-same).
+- **AML batch runs record their alert set.** Gold-finalize fingerprints alerts over `(rule_id, entity_id, alert_ts)`. Two runs whose alert sets differ are not comparable. See [AML spec 8.7](docs/benchmarks/aml/scoring.md#87-alert-set).
 - **W5/W6 non-planted alerts per customer, by scale.** AML scoring records diagnostic counts per rule and scale. `scripts/aml_screen_rates.py` computes screening rates from stored records.
 - **Requested and effective values.** Each run records what it asked for against what it did (gold strategy, pipeline mode, executors, trickle). A mismatch is labelled in the verdict but never fails the run.
 - **`architecture.benchmark.investigator_sessions` (AML continuous).** Optional key (1 to 32) for concurrent investigator sessions on an AML continuous run. The round never counts as a benchmark round and never fails the run. See [aml-scoring.md](docs/aml-scoring.md).
-- **AML continuous runs drain the last detection tick and score `recall_covered`.** At window end gold-refresh finishes its tick, then recall is scored over covered instances. See [aml-scoring.md](docs/aml-scoring.md#continuous-recall-over-covered-instances).
+- **AML continuous runs drain the last detection tick and score `recall_covered`.** At window end gold-refresh finishes its tick, then recall is scored over covered instances. See [AML spec 8.4](docs/benchmarks/aml/scoring.md#84-aml-scoring-reported-a-run-without-a-result-fails).
 - **AML continuous runs re-read the snapshots their ticks read.** A post-score time-travel job verifies snapshot integrity and records the result beside the run verdict. The check never fails the run.
 - **Each AML continuous tick records its transactions snapshot for time travel.** Metadata only; tick timings, time to detect and freshness are unchanged.
 - **`init --from OLD -o NEW` converts a 1.6 config.** Keeps the deployment's name, moves keys to current locations, replaces plaintext credentials with `${VAR}` references, and lists what `run` still refuses.
-- **Every AML alert carries reason codes.** `gold.alerts` gains `reason_codes`; batch scoring adds per-code recall, false positives and alert counts. See [aml-scoring.md](docs/aml-scoring.md#reason-codes).
-- **AML batch records attribute gold-finalize time and show stage headroom.** Diagnostics: slowest rule, heaviest Spark stage, and headroom against timeouts. See [aml-scoring.md](docs/aml-scoring.md#where-gold-finalize-spends-its-time).
-- **AML gold-finalize records where its time goes.** Per-rule elapsed seconds, stage profile and TM operations phases. No alert or score changes. See [aml-scoring.md](docs/aml-scoring.md#where-gold-finalize-spends-its-time).
+- **Every AML alert carries reason codes.** `gold.alerts` gains `reason_codes`; batch scoring adds per-code recall, false positives and alert counts. See [AML spec 4.2](docs/benchmarks/aml/rules.md#42-detection-rules).
+- **AML batch records attribute gold-finalize time and show stage headroom.** Diagnostics: slowest rule, heaviest Spark stage, and headroom against timeouts. See [AML spec 8.6](docs/benchmarks/aml/gold-timing.md#86-gold-finalize-timing).
+- **AML gold-finalize records where its time goes.** Per-rule elapsed seconds, stage profile and TM operations phases. No alert or score changes. See [AML spec 8.6](docs/benchmarks/aml/gold-timing.md#86-gold-finalize-timing).
 - **Storage multiple.** Every run measures physical bytes over the current snapshot per table, per layer and in total, under the maintenance policy that ran. Recorded as `storage_multiple` and shown on the HTML report.
 - **Customer 360 results on the HTML report.** The report shows the 34 C360 expected-results checks: passed, failed and gating status.
 - **`--json` on the read verbs.** `plan`, `status`, `report`, `config recipes` and `query` write a structured `lb-cli/1` JSON document to stdout.
@@ -646,7 +646,7 @@ One line per breaking change. The entries after them give the detail.
   capped hub that grows several times over can lose its alert identity and
   open as a new alert. Records stamped `aml-1` do not compare with `aml-2`
   runs. See
-  [aml-scoring.md](docs/aml-scoring.md#per-alert-evidence-caps).
+  [AML spec 7.4](docs/benchmarks/aml/execution-rules.md#74-lakebench-imposed-caps).
 - **The AML results block shows the funnel and labels capped totals.** The
   report opens the AML results with a funnel from rule alerts to SARs filed,
   each count with its record path and nested counts shown as "of which",

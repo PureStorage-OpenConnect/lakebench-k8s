@@ -174,7 +174,7 @@ Defaults come from `src/lakebench/config/schema.py` and
 | Pushgateway | `prom/pushgateway:v1.11.5` | Per deployment, in its namespace | `observability.pushgateway_image` |
 
 The deployment's dependency server (`lb-deps`) resolves the Iceberg or Delta
-runtime, Hadoop AWS and DuckDB jars once at deploy.
+runtime and Hadoop AWS jars, and the DuckDB wheel and extensions, once at deploy.
 
 ## Overriding Versions
 
