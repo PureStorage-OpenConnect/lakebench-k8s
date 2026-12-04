@@ -1429,12 +1429,9 @@ class ReportGenerator:
         color: str = "#2563eb",
         width: int = 700,
         height: int = 200,
-        fmt: str = ",.0f",
-        first_x: int = 0,
     ) -> str:
         """*values* as an inline SVG line chart with dots (no scripts), or ""
-        below two points. *fmt* formats the y labels; *first_x* is the label of
-        the first point."""
+        below two points."""
         if len(values) < 2:
             return ""
 
@@ -1464,11 +1461,11 @@ class ReportGenerator:
             frac = i / 2
             y_labels += (
                 f'<text x="{margin_l - 8}" y="{margin_t + plot_h - frac * plot_h + 4}" '
-                f'text-anchor="end" fill="{color}" font-size="10">{lo + frac * (hi - lo):{fmt}}</text>'
+                f'text-anchor="end" fill="{color}" font-size="10">{lo + frac * (hi - lo):,.0f}</text>'
             )
         x_labels = "".join(
             f'<text x="{margin_l + (i / max(n - 1, 1)) * plot_w}" y="{margin_t + plot_h + 18}" '
-            f'text-anchor="middle" fill="#64748b" font-size="10">{first_x + i}</text>'
+            f'text-anchor="middle" fill="#64748b" font-size="10">{i}</text>'
             for i in range(n)
         )
         return (
@@ -1497,9 +1494,9 @@ class ReportGenerator:
     }
 
     def _generate_loop_section(self, metrics: PipelineMetrics) -> str:
-        """The loop table (the terminal's columns and values), one chart per
-        headline curve and the alert volume per iteration. Only a loop run has
-        it."""
+        """The loop table (the terminal's columns and values), business
+        seconds per million rows by stage, and the alert volume per iteration.
+        Only a loop run has it."""
         pb = metrics.pipeline_benchmark
         if not pb or pb.pipeline_mode != "loop":
             return ""
@@ -1538,20 +1535,6 @@ class ReportGenerator:
             <table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"""
 
         systems = [(c.loop.get("system") or {}) for c in cycles]
-        first_x = int(cycles[0].loop.get("k") or 1)
-
-        def curve(title: str, values: list, label: str, fmt: str, note: str) -> str:
-            points = [v for v in values if v is not None]
-            if len(points) < 2 or len(points) != len(values):
-                chart = (
-                    f'<p style="{hint}">Not shown: fewer than two iterations measured it, '
-                    f"or one iteration did not.</p>"
-                )
-            else:
-                chart = self._render_line_chart_svg(
-                    [float(v) for v in values], e(label), fmt=fmt, first_x=first_x
-                )
-            return f'<h3>{e(title)}</h3><p style="{hint}">{note} X-axis: iteration.</p>{chart}'
 
         # Business seconds per million history rows, one bar per iteration
         # stacked by stage; the bar lengths share one scale.
@@ -1598,50 +1581,13 @@ class ReportGenerator:
             <h3>Business seconds per million history rows, by stage</h3>
             <p style="{hint}">
                 Bars: normalised per million rows of silver history, split by stage; the
-                number at the right is the total. Below the bars: absolute business seconds
-                per iteration.
+                number at the right is the total. The other curves are in the loop table
+                above and on the Workload replay tab.
             </p>
             <div style="font-size: 0.75rem; color: var(--text-muted); margin-bottom: 0.5rem;">
                 {legend}
             </div>
-            {bar_rows}
-            <h3>Business seconds per iteration</h3>
-            {
-            curve(
-                "Business seconds per iteration",
-                [(s_.get("spark") or {}).get("business_seconds") for s_ in systems],
-                "business seconds",
-                ",.0f",
-                "Absolute seconds of the business Spark stages.",
-            ).split("</h3>", 1)[1]
-        }"""
-
-        def series(key: str) -> list:
-            return [(s_.get("normalised") or {}).get(key) for s_ in systems]
-
-        curves = (
-            curve(
-                "Investigator p50 (seconds)",
-                [s_.get("investigator_p50_s") for s_ in systems],
-                "seconds",
-                ",.2f",
-                "The slowest investigator query's median over the sessions.",
-            )
-            + curve(
-                "Maintenance seconds per GB of silver",
-                series("maintenance_s_per_gb"),
-                "seconds per GB",
-                ",.2f",
-                "Table maintenance time over the current size of silver.",
-            )
-            + curve(
-                "Metadata bytes per GB of silver",
-                series("metadata_bytes_per_gb"),
-                "bytes per GB",
-                ",.0f",
-                "Iceberg metadata bytes over the current size of silver.",
-            )
-        )
+            {bar_rows}"""
 
         per_rule = [LR.alerts_by_rule(c) for c in cycles]
         rules = sorted({r for counts in per_rule for r in counts})
@@ -1669,7 +1615,6 @@ class ReportGenerator:
             <h2>Loop iterations</h2>
             {table}
             {business}
-            {curves}
             {alerts}
         </section>
         """

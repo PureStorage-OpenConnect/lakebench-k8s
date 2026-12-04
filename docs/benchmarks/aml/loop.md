@@ -138,12 +138,14 @@ and are not part of any layer's size.
 
 ### Reading the curves
 
-The record keeps a series per iteration, and the report draws five curves:
+The record keeps a series per iteration. The Workload replay tab draws five
+curves; the Scorecard's loop section has the loop table, the first curve as
+bars split by stage, and the alerts per rule per iteration:
 
 | Curve | Reads |
 |---|---|
 | business seconds per million history rows, stacked by stage | Spark time of the business stages per million rows in silver at the tag |
-| business seconds | the same time, absolute, drawn beside the first |
+| business seconds | the same time, absolute |
 | investigator p50 | the slowest of IQ1 to IQ4's median over the sessions (absolute) |
 | maintenance seconds per GB | the iteration's maintenance time over silver's current GB |
 | metadata bytes per GB | the table metadata of bronze, silver and gold over silver's current GB |

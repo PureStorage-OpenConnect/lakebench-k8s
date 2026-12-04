@@ -461,7 +461,7 @@ def _loop_record(iterations: int = 3) -> dict:
     return record
 
 
-def test_loop_section_shows_the_table_the_four_curves_and_alert_volume():
+def test_loop_section_shows_the_table_the_stage_bars_and_alert_volume():
     text = _plain(_render_dict(_loop_record()))
     assert "Loop iterations" in text
     # The table is the terminal one: same columns, same values.
@@ -472,15 +472,10 @@ def test_loop_section_shows_the_table_the_four_curves_and_alert_volume():
     assert "ML is the number of model alerts raised that iteration" in text
     assert "model is the decision: v<k> for a promotion, = for a kept model" in text
     assert "2023-05" in text
-    # One block per curve, each named with its unit.
-    for caption in (
-        "Business seconds per million history rows, by stage",
-        "Business seconds per iteration",
-        "Investigator p50 (seconds)",
-        "Maintenance seconds per GB of silver",
-        "Metadata bytes per GB of silver",
-    ):
-        assert caption in text
+    assert "Business seconds per million history rows, by stage" in text
+    # The other curves are the table's columns and the replay tab's charts.
+    for caption in ("Investigator p50 (seconds)", "Metadata bytes per GB of silver"):
+        assert caption not in text
     for stage in ("bronze-verify", "silver-build", "gold-finalize", "tag"):
         assert stage in text
     # Alert volume by rule; a rule with no model alerts shows a dash, never 0.
@@ -493,7 +488,7 @@ def test_loop_section_shows_the_table_the_four_curves_and_alert_volume():
 
 def test_a_batch_report_has_no_loop_section():
     text = _plain(_render_dict(load_record("1320bd")))
-    for absent in ("Loop iterations", "Alerts per iteration by rule", "Investigator p50 (seconds)"):
+    for absent in ("Loop iterations", "Alerts per iteration by rule"):
         assert absent not in text
 
 
