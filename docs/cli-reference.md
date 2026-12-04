@@ -547,9 +547,9 @@ cluster call, and exits 2 (usage) naming the first refused one:
 - `--skip-deploy` with `--deploy-only` or `--generate-only`;
 - `--generate-only` with `--skip-generate`;
 - `--local` with `--deploy-only`, `--generate-only`, `--force-rebuild` or `--skip-maintenance`;
-- `--regenerate` on a run that does not generate (only `--generate`, `--generate-only` or a multi-cycle batch run without `--skip-generate` take it);
+- `--regenerate` on a run that does not generate (only `--generate`, `--generate-only` or a multi-cycle batch or loop run without `--skip-generate` take it);
 - `--regenerate` with `--local`, or with a continuous run other than `--generate-only`;
-- `--allow-stale-bronze` on a run that does not generate into bronze (only `--generate`, `--generate-only` or a multi-cycle batch run without `--skip-generate` take it; not `--local`, `--deploy-only` or a continuous run other than `--generate-only`);
+- `--allow-stale-bronze` on a run that does not generate into bronze (only `--generate`, `--generate-only` or a multi-cycle batch or loop run without `--skip-generate` take it; not `--local`, `--deploy-only` or a continuous run other than `--generate-only`);
 - `--skip-generate` with `--generate`;
 - `--generate` on a multi-cycle batch or loop run (`cycles` above 1);
 - `--generate-only` on a multi-cycle batch or loop run (`cycles` above 1);

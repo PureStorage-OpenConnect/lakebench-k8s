@@ -188,11 +188,11 @@ RUN_RULES: tuple[RunRule, ...] = (
             and not (a.include_datagen or a.generate_only or _multi_cycle_generates(a, c))
         ),
         "--regenerate only applies when the run generates: --generate, --generate-only, "
-        "or a multi-cycle batch run without --skip-generate",
+        "or a multi-cycle batch or loop run without --skip-generate",
         "drop --regenerate; or add --generate on a single-cycle run; or drop "
         "--skip-generate on a multi-cycle run, which takes --regenerate alone",
         "`--regenerate` on a run that does not generate (only `--generate`, "
-        "`--generate-only` or a multi-cycle batch run without `--skip-generate` take it)",
+        "`--generate-only` or a multi-cycle batch or loop run without `--skip-generate` take it)",
     ),
     RunRule(
         lambda a, c: a.regenerate and (a.local or (c.mode == "continuous" and not a.generate_only)),
@@ -204,11 +204,13 @@ RUN_RULES: tuple[RunRule, ...] = (
     RunRule(
         lambda a, c: a.allow_stale_bronze and not _generates_bronze(a, c),
         "--allow-stale-bronze only applies when the run generates into bronze: --generate, "
-        "a multi-cycle run without --skip-generate (batch, not --local), or --generate-only",
+        "a multi-cycle batch or loop run without --skip-generate (not --local), or "
+        "--generate-only",
         "drop --allow-stale-bronze; or add --generate to a single-cycle batch run that is "
         "not --local; or drop --skip-generate on a multi-cycle run",
         "`--allow-stale-bronze` on a run that does not generate into bronze (only `--generate`, "
-        "`--generate-only` or a multi-cycle batch run without `--skip-generate` take it; not "
+        "`--generate-only` or a multi-cycle batch or loop run without `--skip-generate` take it; "
+        "not "
         "`--local`, `--deploy-only` or a continuous run other than `--generate-only`)",
     ),
     RunRule(

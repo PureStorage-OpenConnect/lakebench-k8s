@@ -1772,7 +1772,8 @@ class ProcessingConfig(ConfigModel):
     """Pipeline execution mode: `batch` (sequential medallion jobs), `continuous` (concurrent
     jobs over arriving data) or `loop` (the AML workload as one batch pipeline pass per month
     of a growing corpus; `cycles` is the number of months). `sustained` is accepted as a
-    deprecated alias of `continuous`. The `--continuous` CLI flag overrides this.
+    deprecated alias of `continuous`. The `--continuous` CLI flag overrides `batch`; a loop
+    config refuses it.
     """
     # The mode the config file set, when `run --continuous` replaced it on the
     # run's copy (cli/_run.py); the run record names the command line.

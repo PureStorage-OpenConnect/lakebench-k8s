@@ -791,7 +791,7 @@ _QUERY_LABELS = {
 VERSION_NOTE = (
     "A supported cell names the Spark minor and table format version its validation "
     "runs used; the same cell on any other Spark minor or format version is unverified. "
-    "Spark 3.5 is unverified and gets no v1.7 features."
+    "Spark 3.5 is unverified and gets no features added in 1.7 or later."
 )
 
 

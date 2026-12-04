@@ -199,11 +199,10 @@ def test_loop_seed_row_cap_and_alert_share_accept_their_bounds(loop):
 
 
 def test_loop_seed_and_row_cap_have_one_default_everywhere(load_script, monkeypatch):
-    from lakebench.cli import _loop as loop_cli
 
     default = LoopConfig()
     common, train = load_script("loop_common"), load_script("loop_train")
-    assert default.seed == common.DEFAULT_SEED == loop_cli.DEFAULT_SEED == 7
+    assert default.seed == common.DEFAULT_SEED == 7
     assert default.model.train_max_rows == train.DEFAULT_TRAIN_MAX_ROWS == 20_000_000
     # An app handed no settings falls back to them; one handed the config reads it.
     monkeypatch.delenv("LB_LOOP_CONFIG_JSON", raising=False)

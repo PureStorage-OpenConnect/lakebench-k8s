@@ -64,7 +64,7 @@ not per recipe.
     of the same recipe supported.
   - A supported cell names the version pairs its runs used.
   - The Spark minor is read only from an `apache/spark` image (any registry
-    prefix) with a release tag such as `4.1.3-python3`. A run on any other
+    prefix) with a release tag such as `4.1.4-python3`. A run on any other
     Spark image is never stamped supported.
   - The record is generated from the release-matrix run records, never
     edited by hand. Lakebench refuses to load an entry that is not a
@@ -124,7 +124,7 @@ The table below is generated from the code.
 - **unsupported**, refused at config load: AML (financial) on `hive-delta-spark-none`, `hive-iceberg-spark-none`, `polaris-iceberg-spark-none`. the financial workload scores recall and precision with SQL on Trino, so it needs query_engine trino, not none.
 - **unsupported**, refused at config load: AML (financial) on `hive-delta-spark-thrift`, `hive-iceberg-spark-thrift`, `polaris-iceberg-spark-thrift`. the financial workload scores recall and precision with SQL on Trino, so it needs query_engine trino, not spark-thrift.
 - Any catalog, table format and query engine combination that is not a recipe above is refused at config load for every workload.
-- A supported cell names the Spark minor and table format version its validation runs used; the same cell on any other Spark minor or format version is unverified. Spark 3.5 is unverified and gets no v1.7 features.
+- A supported cell names the Spark minor and table format version its validation runs used; the same cell on any other Spark minor or format version is unverified. Spark 3.5 is unverified and gets no features added in 1.7 or later.
 - AML (financial) continuous: AML continuous runs detection rules W2, W3, W4, W5, W6, W17 each tick and records W1, W7, W8 as not run (from 1.7.1; earlier records name the rules they ran). W4 raises one alert per entity per week, and W5 and W6 raise one alert per originator, beneficiary and list entry per 30-day window (a batch run raises one per relationship), screening payments as they arrive, with no rescreen of earlier payments when a list version is published. Its results depend on when detection ran relative to arrival, so two continuous runs cannot show the same results.
 - AML (financial) loop: AML loop runs the batch pipeline once per month over a corpus that grows by one month each time, so its figures describe the platform as history accumulates. A loop run is its own comparison group: it is not comparable with a batch or continuous run.
 

@@ -79,9 +79,6 @@ REPRODUCE_LAG = 2
 REPRODUCE_ALERTS = 20
 REPRODUCE_TIMEOUT_S = 300
 
-#: The seed of the loop's hash selections when the config sets none.
-DEFAULT_SEED = 7
-
 #: The first iteration that trains a model: the second, once the first has
 #: left a complete month to learn from.
 FIRST_TRAIN_ITERATION = 2
@@ -542,7 +539,9 @@ def loop_learning(ctx: LoopContext, k: int) -> str | None:
         if tag_job is not None and tag_job.end_time:
             ctx.sources["window_end"] = tag_job.end_time.isoformat()
     if reason is None and k >= FIRST_TRAIN_ITERATION:
-        reason = _train(ctx, k)
+        # Train keeps production without failing when there is nothing to
+        # learn from yet; its decision event is read into the record.
+        reason = _run_app(ctx, k, JobType.LOOP_TRAIN)[1]
     if reason is None:
         if ctx.view:
             ctx.view.stage("investigate")
@@ -623,15 +622,6 @@ def _tag(ctx: LoopContext, k: int) -> tuple[JobMetrics | None, str | None]:
     ctx.periods.append({"k": k, "min_ts": period[-1]["min_ts"], "max_ts": period[-1]["max_ts"]})
     _write_periods(ctx)
     return job, None
-
-
-def _train(ctx: LoopContext, k: int) -> str | None:
-    """The train stage of iteration *k*: the train app fits a challenger on the
-    analysts' decisions up to the iteration's tag and promotes it only if it
-    beats the model in production. Returns the reason the iteration fails, else
-    None. The app's ``decision`` event is read into the record; it keeps
-    production without failing when there is nothing to learn from yet."""
-    return _run_app(ctx, k, JobType.LOOP_TRAIN)[1]
 
 
 def _record_iteration(ctx: LoopContext, k: int) -> None:
@@ -756,8 +746,6 @@ def reproduce(
     k: int,
     run_tsv: Callable[[str, int], list[list[str | None]]],
     catalog: str,
-    *,
-    seed: int | None = None,
 ) -> dict[str, Any]:
     """Show what the platform knew :data:`REPRODUCE_LAG` iterations ago: 20
     alerts of iteration ``k - 2`` with their payments, read ``FOR VERSION AS
@@ -771,9 +759,9 @@ def reproduce(
     older = k - REPRODUCE_LAG
     if older < 1:
         return {"skipped": "no iteration old enough"}
-    if seed is None:
-        seed = getattr(cfg.architecture.workload.loop, "seed", None)
-        seed = DEFAULT_SEED if seed is None else int(seed)
+    from lakebench.config.schema import LoopConfig
+
+    seed = (cfg.architecture.workload.loop or LoopConfig()).seed
     tables = cfg.architecture.tables
     sql = REPRODUCE_SQL.format(
         catalog=catalog,
