@@ -15,15 +15,15 @@ continuous W4 raises one alert per entity per week, batch W4 one per entity.
 
 | Rule id | Detects | Target typology | Base reason code | Conditional reason codes | HIGH priority cut | Modes |
 |---|---|---|---|---|---|---|
-| `W1_connected_components` | multi-entity graph clusters | `gather_scatter` | `W1_COMPONENT` | `W1_LARGE_COMPONENT` | component size 8 | batch |
-| `W2_structuring` | 3 or more structuring-band payments in 24 h: per originator (`structuring`, tumbling day) and per beneficiary from 3 or more senders (`structuring_beneficiary`, sliding 24 h) | `micro_structuring` | `W2_SUB_THRESHOLD_BURST` | `W2_BENEFICIARY_FAN_IN`, `W2_HIGH_COUNT` | 6 in-band payments | batch, continuous |
-| `W3_round_tripping` | funds returning to the originator through 2 to 5 transfers within 30 days | `cycle` | `W3_CYCLE` | `W3_LONG_CYCLE` | 4 hops | batch, continuous |
-| `W4_risk_propagation` | pass-through of 80% or more within 6 h | `rapid_layering` | `W4_FAST_PASS_THROUGH` | `W4_MULTI_CHAIN` | 3 chains | batch, continuous |
-| `W5_sanctions_match` | fuzzy screen of payment beneficiaries against the corpus's dated sanctions list, at payment time and as a rescreen when a list version is published | `sanctions_match` | `W5_SANCTIONS_HIT` | `W5_EXACT`, `W5_FUZZY`, `W5_RESCREEN` | -- | batch, continuous (transaction screen only) |
-| `W6_pep_counterparty` | the same screen against the PEP list; MED priority at $10,000 or more, LOW below | `pep_match` | `W6_PEP_HIT` | `W6_EXACT`, `W6_FUZZY` | -- | batch, continuous |
-| `W7_cross_border_high_risk` | cross-border payments into a FATF black or grey list country or a synthetic high-risk corridor country ([3.9](typologies.md#39-planting-shapes-and-baseline-timing)) | `corridor_high_risk` | `W7_HIGH_RISK_CORRIDOR` | `W7_FATF_BLACK`, `W7_FATF_GREY`, `W7_SYNTHETIC_CORRIDOR` | -- | batch |
-| `W8_dormant_reactivation` | a payment of $5,000 or more from a customer account idle for 90 days or more | `dormant_reactivation` | `W8_DORMANCY_GAP` | none | -- | batch |
-| `W17_layering_chain` | open chains of 3 to 6 transfers, each forwarding 80 to 100% of the previous within 7 days | `stack` | `W17_CHAIN` | `W17_LONG_CHAIN` | 5 hops | batch, continuous |
+| `W1_connected_components` | multi-entity graph clusters | `gather_scatter` | `W1_COMPONENT` | `W1_LARGE_COMPONENT` | component size 8 | batch, loop |
+| `W2_structuring` | 3 or more structuring-band payments in 24 h: per originator (`structuring`, tumbling day) and per beneficiary from 3 or more senders (`structuring_beneficiary`, sliding 24 h) | `micro_structuring` | `W2_SUB_THRESHOLD_BURST` | `W2_BENEFICIARY_FAN_IN`, `W2_HIGH_COUNT` | 6 in-band payments | batch, continuous, loop |
+| `W3_round_tripping` | funds returning to the originator through 2 to 5 transfers within 30 days | `cycle` | `W3_CYCLE` | `W3_LONG_CYCLE` | 4 hops | batch, continuous, loop |
+| `W4_risk_propagation` | pass-through of 80% or more within 6 h | `rapid_layering` | `W4_FAST_PASS_THROUGH` | `W4_MULTI_CHAIN` | 3 chains | batch, continuous, loop |
+| `W5_sanctions_match` | fuzzy screen of payment beneficiaries against the corpus's dated sanctions list, at payment time and as a rescreen when a list version is published | `sanctions_match` | `W5_SANCTIONS_HIT` | `W5_EXACT`, `W5_FUZZY`, `W5_RESCREEN` | -- | batch, continuous (transaction screen only), loop (30-day windows) |
+| `W6_pep_counterparty` | the same screen against the PEP list; MED priority when a case's largest payment is $10,000 or more, LOW below | `pep_match` | `W6_PEP_HIT` | `W6_EXACT`, `W6_FUZZY` | -- | batch, continuous, loop (30-day windows) |
+| `W7_cross_border_high_risk` | cross-border payments into a FATF black or grey list country or a synthetic high-risk corridor country ([3.9](typologies.md#39-planting-shapes-and-baseline-timing)) | `corridor_high_risk` | `W7_HIGH_RISK_CORRIDOR` | `W7_FATF_BLACK`, `W7_FATF_GREY`, `W7_SYNTHETIC_CORRIDOR` | -- | batch, loop |
+| `W8_dormant_reactivation` | a payment of $5,000 or more from a customer account idle for 90 days or more | `dormant_reactivation` | `W8_DORMANCY_GAP` | none | -- | batch, loop |
+| `W17_layering_chain` | open chains of 3 to 6 transfers, each forwarding 80 to 100% of the previous within 7 days | `stack` | `W17_CHAIN` | `W17_LONG_CHAIN` | 5 hops | batch, continuous, loop |
 
 - Scoring and the verdict read the target typology column, never the
   manifest's coarser `workload` category.
@@ -33,10 +33,22 @@ continuous W4 raises one alert per entity per week, batch W4 one per entity.
 - Soundex codes of token pairs only block candidate pairs.
 - A match is Levenshtein similarity of at least 0.85 over normalised,
   token-sorted names.
+- A single-letter name token must begin a token of the other name, so an initial
+  matches only a name that begins with that letter.
 - The entry's country is the only secondary identifier. There is no phonetic
   scoring, date of birth or identifier matching.
 - W6 screens every payment; its amount cut sets only priority, so its recall
   measures the screen, not the amount distribution.
+- A case is one alert: an originator's payments to one beneficiary that
+  match one list entry. It lists every payment, is dated at the first, and
+  takes the best similarity. W6 priority is MED when the case's largest
+  payment is $10,000 or more. A repeat payer to a namesake therefore raises
+  one alert, not one per payment, and the alert count is a count of
+  relationships. Continuous gold cuts a case into 30-day windows (tumbling
+  from the epoch), because a case that grew every tick would need its whole
+  history re-read, so a continuous run raises more alerts than a batch run
+  on the same payments. Recall is unchanged: it asks whether a planted
+  payment appears in any alert.
 
 **Path caps.** W3 and W17 are recorded `skipped` (`path-cap`) when their path
 search would not fit the job's scratch (budget in

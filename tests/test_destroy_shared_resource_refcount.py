@@ -1,4 +1,4 @@
-"""Destroy's refcount for the shared legacy SecretClasses, on the real path (DEP-7).
+"""Destroy's refcount for the shared legacy SecretClasses, on the real path.
 
 The two legacy fixed-name SecretClasses (``lakebench-s3-credentials-class``,
 ``lakebench-s3-ca-cert-class``) are cluster-scoped and shared by every
@@ -79,7 +79,7 @@ class TestLegacySecretClassRefcountInline:
             assert sorted(_legacy_deletes(rec)) == sorted(LEGACY)
             # The deployment's own SecretClasses go too (proves the step ran).
             rec.assert_recorded(verb="delete", kind="secretclasses", name=OWN_SC[0])
-            rec.assert_clean()  # the legacy deletes ran inside the lease (SAF-4)
+            rec.assert_clean()  # the legacy deletes ran inside the lease
 
     @pytest.mark.parametrize(
         "other",

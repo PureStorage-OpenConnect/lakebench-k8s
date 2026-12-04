@@ -14,10 +14,10 @@ name: polaris-iceberg-financial-local
 recipe: polaris-iceberg-spark-trino
 
 images:
-  spark: apache/spark:4.0.2-python3
-  postgres: postgres:17
-  polaris: apache/polaris:1.6.0
-  polaris_admin_tool: apache/polaris-admin-tool:1.6.0
+  spark: apache/spark:4.1.4-python3
+  postgres: postgres:18
+  polaris: apache/polaris:1.9.0
+  polaris_admin_tool: apache/polaris-admin-tool:1.9.0
   pull_policy: IfNotPresent
 
 platform:

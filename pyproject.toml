@@ -77,17 +77,17 @@ dev = [
     "lakebench-k8s[aml]",
     "pytest>=8.0.0",
     "pytest-cov==7.0.0",
-    "coverage==7.13.2",
+    "coverage==7.16.2",
     # Parallel unit tier (make check-fast, the CI unit legs). Pinned like
     # ruff: a new release can change how tests are scheduled.
     "pytest-xdist==3.8.0",
-    "ruff==0.15.1",
+    "ruff==0.17.3",
     # Pinned like ruff, together with everything mypy reads (stubs and the
     # pydantic plugin), so a stub or plugin release cannot turn CI red on a
     # tree that passed locally.
-    "mypy==1.19.1",
+    "mypy==2.4.1",
     "types-PyYAML==6.0.12.20250915",
-    "types-boto3==1.42.38",
+    "types-boto3==1.43.121",
     "pydantic==2.12.5",
     # scripts/check_version.py
     "packaging>=23.0",

@@ -140,39 +140,6 @@ lakebench config recipes [NAME]         # list recipes, what each one trades off
   instead of Kubernetes; `config recipes` lists only recipes that run in
   local mode.
 
-#### config storage
-
-Runs graded conformance checks against the configured S3 endpoint and
-reports what the backend does. It is diagnostic only and never gates
-`deploy` or `run`.
-
-- **Required** checks: connectivity, bucket enumeration, object operations,
-  multipart abort. A failure means Lakebench cannot run against the store.
-- **Advisory** checks: sigv4 region strictness, which changes how Lakebench
-  configures Spark.
-- `--no-full`, for an account that cannot create buckets, reports the write
-  and multipart checks as skipped, not failed.
-- Exit 0: no required check failed. Exit 1: a required check failed. Exit
-  2: the config did not load or names no S3 endpoint.
-
-Validated backends, what each check covers and what it does not:
-[Storage Backends](storage-backends.md).
-
-#### config recommend
-
-`config recommend CONFIG` sizes the config with `lakebench.config.sizing`,
-the source the `run` capacity preflight also uses.
-
-- Each scale is decided by the check the preflight makes (batch: a
-  `run --generate`).
-- Continuous mode prints two answers: a plain `run`, whose datagen Job is
-  counted beside the streams, and a corpus generated before the streams
-  start (`generate`, then `run --skip-generate` within an hour).
-- A scale above the workload's largest measured scale (300) is labelled
-  unverified.
-
-#### Subcommand reference
-
 <!-- BEGIN GENERATED: cli config (scripts/gen_cli_reference.py) -->
 #### `config show`
 
@@ -247,6 +214,37 @@ lakebench config recipes [NAME] [OPTIONS]
 | `--local` |  | flag |  | Show only recipes that run in local mode |
 | `--json` |  | flag |  | Write one lb-cli/1 JSON document to stdout; human text goes to stderr |
 <!-- END GENERATED: cli config -->
+
+#### How `config storage` decides
+
+Runs graded conformance checks against the configured S3 endpoint and
+reports what the backend does. It is diagnostic only and never gates
+`deploy` or `run`.
+
+- **Required** checks: connectivity, bucket enumeration, object operations,
+  multipart abort. A failure means Lakebench cannot run against the store.
+- **Advisory** checks: sigv4 region strictness, which changes how Lakebench
+  configures Spark.
+- `--no-full`, for an account that cannot create buckets, reports the write
+  and multipart checks as skipped, not failed.
+- Exit 0: no required check failed. Exit 1: a required check failed. Exit
+  2: the config did not load or names no S3 endpoint.
+
+Validated backends, what each check covers and what it does not:
+[Storage Backends](storage-backends.md).
+
+#### How `config recommend` sizes
+
+`config recommend CONFIG` sizes the config with the same sizing model the
+`run` capacity preflight uses.
+
+- Each scale is decided by the check the preflight makes (batch: a
+  `run --generate`).
+- Continuous mode prints two answers: a plain `run`, whose datagen Job is
+  counted beside the streams, and a corpus generated before the streams
+  start (`generate`, then `run --skip-generate` within an hour).
+- A scale above the workload's largest measured scale (300) is labelled
+  unverified.
 
 ### validate
 
@@ -549,23 +547,24 @@ cluster call, and exits 2 (usage) naming the first refused one:
 - `--skip-deploy` with `--deploy-only` or `--generate-only`;
 - `--generate-only` with `--skip-generate`;
 - `--local` with `--deploy-only`, `--generate-only`, `--force-rebuild` or `--skip-maintenance`;
-- `--regenerate` on a run that does not generate (only `--generate`, `--generate-only` or a multi-cycle batch run without `--skip-generate` take it);
+- `--regenerate` on a run that does not generate (only `--generate`, `--generate-only` or a multi-cycle batch or loop run without `--skip-generate` take it);
 - `--regenerate` with `--local`, or with a continuous run other than `--generate-only`;
-- `--allow-stale-bronze` on a run that does not generate into bronze (only `--generate`, `--generate-only` or a multi-cycle batch run without `--skip-generate` take it; not `--local`, `--deploy-only` or a continuous run other than `--generate-only`);
+- `--allow-stale-bronze` on a run that does not generate into bronze (only `--generate`, `--generate-only` or a multi-cycle batch or loop run without `--skip-generate` take it; not `--local`, `--deploy-only` or a continuous run other than `--generate-only`);
 - `--skip-generate` with `--generate`;
-- `--generate` on a multi-cycle batch run (`cycles` above 1);
-- `--generate-only` on a multi-cycle batch run (`cycles` above 1);
-- `--skip-generate` on a multi-cycle financial (AML) batch run;
-- `--force-reset` on a batch run;
+- `--generate` on a multi-cycle batch or loop run (`cycles` above 1);
+- `--generate-only` on a multi-cycle batch or loop run (`cycles` above 1);
+- `--skip-generate` on a multi-cycle financial (AML) batch or loop run;
+- `--force-reset` on a batch or loop run;
 - `--force-rebuild` on a continuous run;
 - `--duration` on a batch run;
 - `--duration` below 60;
+- `--stage`, `--duration`, `--continuous`, `--sustained`, `--skip-benchmark`, `--skip-maintenance` or `--deploy-only` with a loop run (flag or config);
 - `--timeout` below 1;
 - `--repeat` below 1 or above 20;
 - `--repeat` with a continuous run;
 - `--repeat` with `cycles` above 1;
 - `--repeat` with `--stage`, `--local`, `--deploy-only` or `--generate-only`;
-- `benchmark.investigator_sessions` outside an AML continuous run with TM operations.
+- `benchmark.investigator_sessions` outside an AML continuous or loop run with TM operations.
 <!-- END GENERATED: cli run -->
 
 - `--timeout`, when omitted, is `max(3600, scale * 120)` seconds per job.
@@ -806,7 +805,7 @@ with `lakebench logs`. A job already gone is reported as not running.
 For an AML (financial) deployment whose `lakebench-gold-refresh` is
 running, `stop` first asks it to finish the detection pass it is running
 (see
-[AML scoring](benchmarks/aml/scoring.md#84-aml-scoring-reported-a-batch-run-without-a-result-fails)) and
+[AML scoring](benchmarks/aml/scoring.md#84-aml-scoring-reported-a-run-without-a-result-fails)) and
 waits up to 300 s. If that is not confirmed, or Ctrl-C ends the wait, `stop`
 warns "gold.alerts may hold a partial tick" (a tick is one detection pass)
 and deletes the jobs anyway.
@@ -1390,16 +1389,8 @@ passed. None of them appears in `--help` or in the reference above.
 
 ### Typical Workflow
 
-```bash
-lakebench init                              # create lakebench.yaml
-lakebench plan lakebench.yaml               # what it needs: sizing, prerequisites, egress
-lakebench config validate lakebench.yaml    # check connectivity
-lakebench deploy lakebench.yaml --yes       # deploy infrastructure
-lakebench generate lakebench.yaml           # generate data; the timeout grows with scale
-lakebench run lakebench.yaml                # run pipeline + benchmark, delivers report.html
-lakebench report lakebench.yaml             # print the summary of the delivered report
-lakebench destroy lakebench.yaml --force    # tear down what this deployment owns
-```
+The path from install to `destroy` is the tutorial in
+[Getting Started](getting-started.md).
 
 ### Re-running the Pipeline
 

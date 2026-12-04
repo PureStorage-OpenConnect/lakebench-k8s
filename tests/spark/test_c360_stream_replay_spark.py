@@ -1,5 +1,5 @@
 """Executed: c360 continuous writers leave exactly one copy of a replayed
-micro-batch (E3, GOALS P4.3/P6.1).
+micro-batch.
 
 Runs ``c360_stream_scenarios.py`` in a fresh JVM with the Iceberg and Delta
 jars from ``LB_SPARK_TEST_JARS`` on the classpath.

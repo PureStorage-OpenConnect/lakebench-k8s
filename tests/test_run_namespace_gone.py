@@ -1,7 +1,7 @@
 """The continuous runner stops within one loop interval when its namespace
-is gone (V16-6).
+is gone.
 
-Driven through the QA-9 harness (tests/harness/run_harness.py) on the
+Driven through the run harness (tests/harness/run_harness.py) on the
 continuous C360 record: at a window second the fake namespace is deleted,
 deleted and created again, or starts terminating. The loop reads the
 namespace after every 30 s sleep, so the run must stop at the next read,

@@ -176,6 +176,28 @@ def test_batch_run():
     assert rec["fp_rate"] == pytest.approx(7 / 25)
 
 
+def test_a_model_alert_rule_with_no_target_is_listed_and_designated_nothing():
+    """A loop run's model alerts have a status row and no target typology. The
+    scorer lists the rule, counts its alerts with the others, and sends it into
+    no recall or precision statement."""
+    status = [
+        ["W2_structuring", "run-x", "ran", "micro_structuring", "5", ""],
+        ["ML1_model", "run-x", "ran", None, "3", None],
+    ]
+    with_model = FakeExecutor(
+        _scored_rows(**{"FROM lh.gold.detection_status": status, "WHERE is_customer": [["4321"]]})
+    )
+    without = FakeExecutor(_scored_rows(**{"WHERE is_customer": [["4321"]]}))
+    args = {"catalog": "lh", "snapshot_ids": None, "run_id": "run-x", "meta": META}
+    got = sq.score(with_model.run_tsv, **args)
+    base = sq.score(without.run_tsv, **args)
+    [model] = [r for r in got["rules"] if r["rule_id"] == "ML1_model"]
+    assert (model["status"], model["target_typology"], model["alert_count"]) == ("ran", None, 3)
+    assert got["typologies"] == base["typologies"]
+    assert (got["total_alerts"], got["fp_rate"]) == (base["total_alerts"], base["fp_rate"])
+    assert not any("ML1_model" in sql for sql in with_model.calls)
+
+
 def test_batch_ignores_coverage():
     # Batch scoring has no coverage gate (compute_scores scores the full
     # manifest), so the assembler must run coverage_recall without the covered

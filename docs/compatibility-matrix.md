@@ -64,12 +64,11 @@ not per recipe.
     of the same recipe supported.
   - A supported cell names the version pairs its runs used.
   - The Spark minor is read only from an `apache/spark` image (any registry
-    prefix) with a release tag such as `4.1.3-python3`. A run on any other
+    prefix) with a release tag such as `4.1.4-python3`. A run on any other
     Spark image is never stamped supported.
   - The record is generated from the release-matrix run records, never
     edited by hand. Lakebench refuses to load an entry that is not a
-    release-matrix row at the matrix's versions. The record is empty until
-    the release runs fill it.
+    release-matrix row at the matrix's versions.
 - **unverified**: valid for the workload and mode, but no release validation
   run is listed. It runs, and its evidence and report carry the state. An
   unverified run is not proof that the combination is supported.
@@ -104,19 +103,19 @@ The table below is generated from the code.
 <!-- BEGIN GENERATED: support-states -->
 <!-- Generated from the code by `PYTHONPATH=src python3.11 -m lakebench.config.support .`; do not edit by hand. -->
 
-| Recipe | Customer 360 batch | Customer 360 continuous | AML (financial) batch | AML (financial) continuous |
-|---|---|---|---|---|
-| `hive-delta-spark-none` | unverified [1] | unverified [1] | unsupported | unsupported |
-| `hive-delta-spark-thrift` | unverified [2] | unverified [1] | unsupported | unsupported |
-| `hive-delta-spark-trino` | unverified [2] | unverified [2] | unsupported | unsupported |
-| `hive-iceberg-spark-duckdb` | unverified [2] | unverified [1] | unsupported | unsupported |
-| `hive-iceberg-spark-none` | unverified [2] | unverified [1] | unsupported | unsupported |
-| `hive-iceberg-spark-thrift` | unverified [2] | unverified [1] | unsupported | unsupported |
-| `hive-iceberg-spark-trino` | unverified [2] | unverified [2] | unverified [2] | unverified [2] |
-| `polaris-iceberg-spark-duckdb` | unverified [2] | unverified [1] | unsupported | unsupported |
-| `polaris-iceberg-spark-none` | unverified [1] | unverified [1] | unsupported | unsupported |
-| `polaris-iceberg-spark-thrift` | unverified [2] | unverified [1] | unsupported | unsupported |
-| `polaris-iceberg-spark-trino` | unverified [2] | unverified [1] | unverified [2] | unverified [2] |
+| Recipe | Customer 360 batch | Customer 360 continuous | AML (financial) batch | AML (financial) continuous | AML (financial) loop |
+|---|---|---|---|---|---|
+| `hive-delta-spark-none` | unverified [1] | unverified [1] | unsupported | unsupported | unsupported |
+| `hive-delta-spark-thrift` | supported (Spark 4.1, Delta 4.1.0) | unverified [1] | unsupported | unsupported | unsupported |
+| `hive-delta-spark-trino` | supported (Spark 4.1, Delta 4.1.0) | unverified [2] | unsupported | unsupported | unsupported |
+| `hive-iceberg-spark-duckdb` | supported (Spark 4.1, Iceberg 1.12.0) | unverified [1] | unsupported | unsupported | unsupported |
+| `hive-iceberg-spark-none` | supported (Spark 4.1, Iceberg 1.12.0) | unverified [1] | unsupported | unsupported | unsupported |
+| `hive-iceberg-spark-thrift` | supported (Spark 4.1, Iceberg 1.12.0) | unverified [1] | unsupported | unsupported | unsupported |
+| `hive-iceberg-spark-trino` | supported (Spark 4.1, Iceberg 1.12.0) | supported (Spark 4.1, Iceberg 1.12.0) | supported (Spark 4.1, Iceberg 1.12.0) | supported (Spark 4.1, Iceberg 1.12.0) | supported (Spark 4.1, Iceberg 1.12.0) |
+| `polaris-iceberg-spark-duckdb` | supported (Spark 4.1, Iceberg 1.12.0) | unverified [1] | unsupported | unsupported | unsupported |
+| `polaris-iceberg-spark-none` | unverified [1] | unverified [1] | unsupported | unsupported | unsupported |
+| `polaris-iceberg-spark-thrift` | supported (Spark 4.1, Iceberg 1.12.0) | unverified [1] | unsupported | unsupported | unsupported |
+| `polaris-iceberg-spark-trino` | supported (Spark 4.1, Iceberg 1.12.0) | unverified [1] | supported (Spark 4.1, Iceberg 1.12.0) | supported (Spark 4.1, Iceberg 1.12.0) | supported (Spark 4.1, Iceberg 1.12.0) |
 
 - [1] unverified: not in this release's validation matrix.
 - [2] unverified: in this release's validation matrix; no validation run is listed yet.
@@ -125,8 +124,9 @@ The table below is generated from the code.
 - **unsupported**, refused at config load: AML (financial) on `hive-delta-spark-none`, `hive-iceberg-spark-none`, `polaris-iceberg-spark-none`. the financial workload scores recall and precision with SQL on Trino, so it needs query_engine trino, not none.
 - **unsupported**, refused at config load: AML (financial) on `hive-delta-spark-thrift`, `hive-iceberg-spark-thrift`, `polaris-iceberg-spark-thrift`. the financial workload scores recall and precision with SQL on Trino, so it needs query_engine trino, not spark-thrift.
 - Any catalog, table format and query engine combination that is not a recipe above is refused at config load for every workload.
-- A supported cell names the Spark minor and table format version its validation runs used; the same cell on any other Spark minor or format version is unverified. Spark 3.5 is unverified and gets no v1.7 features.
-- AML (financial) continuous: AML continuous runs detection rules W2, W3, W4, W5, W6, W17 each tick and records W1, W7, W8 as not run (from 1.7.1; earlier records name the rules they ran). W4 raises one alert per entity per week, and W5 screens payments as they arrive, with no rescreen of earlier payments when a list version is published. Its results depend on when detection ran relative to arrival, so two continuous runs cannot show the same results.
+- A supported cell names the Spark minor and table format version its validation runs used; the same cell on any other Spark minor or format version is unverified. Spark 3.5 is unverified and gets no features added in 1.7 or later.
+- AML (financial) continuous: AML continuous runs detection rules W2, W3, W4, W5, W6, W17 each tick and records W1, W7, W8 as not run (from 1.7.1; earlier records name the rules they ran). W4 raises one alert per entity per week, and W5 and W6 raise one alert per originator, beneficiary and list entry per 30-day window (a batch run raises one per relationship), screening payments as they arrive, with no rescreen of earlier payments when a list version is published. Its results depend on when detection ran relative to arrival, so two continuous runs cannot show the same results.
+- AML (financial) loop: AML loop runs the batch pipeline once per month over a corpus that grows by one month each time, so its figures describe the platform as history accumulates. A loop run is its own comparison group: it is not comparable with a batch or continuous run.
 
 <!-- END GENERATED: support-states -->
 
@@ -158,23 +158,23 @@ Defaults come from `src/lakebench/config/schema.py` and
 
 | Component | Default | Accepted | Set by |
 |---|---|---|---|
-| Apache Spark | `apache/spark:4.1.3-python3` on every recipe | Any 3.5.x, 4.0.x or 4.1.x image with a `-python3` tag. Delta needs 4.x. 4.2 and other minors are refused at load. | `images.spark` |
-| Kubeflow Spark Operator | 2.5.1 (Helm chart `spark-operator/spark-operator`, namespace `spark-operator`) | v2.x. v1.x is not supported. | `platform.compute.spark.operator.version` (fresh install only) |
+| Apache Spark | `apache/spark:4.1.4-python3` on every recipe | Any 3.5.x, 4.0.x or 4.1.x image with a `-python3` tag. Delta needs 4.x. 4.2 and other minors are refused at load. | `images.spark` |
+| Kubeflow Spark Operator | 2.6.0 (Helm chart `spark-operator/spark-operator`, namespace `spark-operator`) | v2.x. v1.x is not supported. | `platform.compute.spark.operator.version` (fresh install only) |
 | Apache Iceberg | 1.12.0; 1.10.1 on a Java 11 Spark 3.5 image; 1.10.1 in local mode | See [Spark + Table Format Version Matrix](#spark--table-format-version-matrix) | `architecture.table_format.iceberg.version` |
 | Delta Lake | `auto`: 4.0.0 on Spark 4.0, 4.1.0 on Spark 4.1 | Only the version matching the Spark minor | `architecture.table_format.delta.version` |
 | Hadoop AWS | 3.3.4 on Spark 3.5, 3.4.1 on 4.0, 3.4.2 on 4.1 | Fixed by Spark minor | Not configurable |
 | Hive Metastore | 3.1.3 | 3.1.3 only (Hive 4 breaks Iceberg and Trino ANALYZE) | Fixed; the Stackable HiveCluster `productVersion` |
 | Stackable operators (commons, secret, listener, hive) | SDP 25.7.0, from `oci://oci.stackable.tech/sdp-charts` | An installed SDP keeps its version | `architecture.catalog.hive.operator.version` (fresh install only) |
-| Apache Polaris | `apache/polaris:1.8.0`, `apache/polaris-admin-tool:1.8.0` | 1.6.0, 1.7.0 and 1.8.0 are validated; see [Polaris](component-polaris.md#version-and-image) | `images.polaris`, `images.polaris_admin_tool` |
-| Trino | `trinodb/trino:483` | 454 or later with Polaris | `images.trino` |
-| DuckDB | 1.5.6, pip-installed on `python:3.11-slim` (wheel resolved by `lb-deps`) | Iceberg only | `architecture.query_engine.duckdb.version`, `images.duckdb` |
+| Apache Polaris | `apache/polaris:1.9.0`, `apache/polaris-admin-tool:1.9.0` | 1.6.0, 1.7.0, 1.8.0 and 1.9.0 are validated; see [Polaris](component-polaris.md#version-and-image) | `images.polaris`, `images.polaris_admin_tool` |
+| Trino | `trinodb/trino:484` | 454 or later with Polaris | `images.trino` |
+| DuckDB | 2.0.1, pip-installed on `python:3.11-slim` (wheel resolved by `lb-deps`) | Iceberg only | `architecture.query_engine.duckdb.version`, `images.duckdb` |
 | PostgreSQL | `postgres:18` | Tested with 17 and 18 | `images.postgres` |
-| Prometheus | `quay.io/prometheus/prometheus:v3.15.0` | Per deployment, in its namespace | `observability.prometheus_image` |
-| Grafana | `docker.io/grafana/grafana:13.2.3` | Per deployment, in its namespace | `observability.grafana_image` |
-| Pushgateway | `prom/pushgateway:v1.11.4` | Per deployment, in its namespace | `observability.pushgateway_image` |
+| Prometheus | `quay.io/prometheus/prometheus:v3.16.0` | Per deployment, in its namespace | `observability.prometheus_image` |
+| Grafana | `docker.io/grafana/grafana:13.3.2` | Per deployment, in its namespace | `observability.grafana_image` |
+| Pushgateway | `prom/pushgateway:v1.11.5` | Per deployment, in its namespace | `observability.pushgateway_image` |
 
 The deployment's dependency server (`lb-deps`) resolves the Iceberg or Delta
-runtime, Hadoop AWS and DuckDB jars once at deploy.
+runtime and Hadoop AWS jars, and the DuckDB wheel and extensions, once at deploy.
 
 ## Overriding Versions
 
@@ -192,10 +192,10 @@ config, within these limits:
 
 ```yaml
 images:
-  spark: apache/spark:4.1.3-python3
+  spark: apache/spark:4.1.4-python3
   postgres: postgres:18
-  polaris: apache/polaris:1.8.0
-  trino: trinodb/trino:483
+  polaris: apache/polaris:1.9.0
+  trino: trinodb/trino:484
   duckdb: python:3.11-slim
 
 architecture:
@@ -274,7 +274,7 @@ architecture:
 
 ```yaml
 images:
-  spark: apache/spark:4.1.3-python3    # the recipes' default
+  spark: apache/spark:4.1.4-python3    # the recipes' default
 architecture:
   table_format:
     type: delta
@@ -335,7 +335,7 @@ architecture:
 
 ### Platform Requirements
 
-- **Kubernetes**: 1.26+. Tested on OpenShift 4.x.
+- **Kubernetes**: 1.26+. Tested on OpenShift 4.x. No other distribution is listed as tested; Lakebench treats a cluster that does not serve the `security.openshift.io` API group as vanilla Kubernetes ([Spark](component-spark.md#openshift-security-context-constraints-scc)).
 - **S3**: any S3-compatible store that passes `lakebench config storage`.
   Tested on Pure Storage FlashBlade and Garage (local mode). AWS S3 and MinIO
   are not yet validated: [Storage Backends](storage-backends.md).

@@ -289,6 +289,12 @@ def interrupt_reason(interrupted: Mapping[str, Any]) -> str:
     )
 
 
+def _is_loop(metrics: PipelineMetrics) -> bool:
+    """True when the run is a loop run."""
+    pb = metrics.pipeline_benchmark
+    return pb is not None and pb.pipeline_mode == "loop"
+
+
 def _is_sustained(metrics: PipelineMetrics) -> bool:
     """True when the run used the sustained/continuous pipeline."""
     pb = metrics.pipeline_benchmark
@@ -618,12 +624,14 @@ def _deps_pods_reason(metrics: PipelineMetrics) -> str | None:
 #: allows none: its mode-excluded rules
 #: (``config.support.AML_CONTINUOUS_SKIPPED_RULES``) are never in the skip
 #: list; they are left out of the expected set instead.
+_BATCH_EXPECTED_SKIPS: dict[str, frozenset[str]] = {
+    "W1_connected_components": frozenset({"giant-component", "vertex-cap"}),
+    "W3_round_tripping": frozenset({"path-cap"}),
+    "W17_layering_chain": frozenset({"path-cap"}),
+}
 EXPECTED_SKIPS: dict[tuple[str, str], dict[str, frozenset[str]]] = {
-    ("financial", "batch"): {
-        "W1_connected_components": frozenset({"giant-component", "vertex-cap"}),
-        "W3_round_tripping": frozenset({"path-cap"}),
-        "W17_layering_chain": frozenset({"path-cap"}),
-    },
+    ("financial", "batch"): _BATCH_EXPECTED_SKIPS,
+    ("financial", "loop"): _BATCH_EXPECTED_SKIPS,
     ("financial", "continuous"): {},
 }
 
@@ -636,6 +644,13 @@ LAYER_ROWS_UNMEASURED = "layer_rows_unmeasured"
 #: Lakebench cap (rule -> skip reason): the rule set is bounded by Lakebench,
 #: not by the system (invariant 6; ``limits.bound`` carries the same).
 RULE_CAPS = "rule_caps"
+
+#: ``financial_scoring.reason`` of a continuous run whose scorer did not run
+#: because the run had already failed a gate, and the start of the reason of
+#: one that ended (an error, its namespace gone) before scoring. Both follow
+#: a failure the verdict already names, so ``aml_rules`` adds none for them.
+NOT_SCORED_RUN_FAILED = "the run failed its gates"
+NOT_SCORED_ENDED_EARLY = "the run ended before scoring"
 
 #: The batch stage job that measures each layer.
 _BATCH_LAYER_JOBS: tuple[tuple[str, str], ...] = (
@@ -763,8 +778,8 @@ def _layer_rows_gate(metrics: PipelineMetrics) -> _GateResult:
 
 def _rule_rows(metrics: Any) -> list[Any] | None:
     """The scored tick's rule status rows: what the covered scorer read
-    (``financial_scoring.covered.rules``), else the drain tick's logged
-    status. None when neither is recorded."""
+    (``financial_scoring.covered.rules``), else the logged status of the
+    last completed and committed tick. None when neither is recorded."""
     scoring = getattr(metrics, "financial_scoring", None)
     covered = scoring.get("covered") if isinstance(scoring, Mapping) else None
     rows = covered.get("rules") if isinstance(covered, Mapping) else None
@@ -775,8 +790,8 @@ def scored_rule_status(metrics: Any) -> tuple[set[str], dict[str, str], dict[str
     """Continuous AML: ``(ran, skipped, errored)`` from the detection status
     the covered scorer read (``financial_scoring.covered.rules``), the status
     of the tick whose alerts were scored; when scoring did not run, from the
-    drain tick's logged status (``continuous.ticks``). None when neither is
-    recorded.
+    logged status of the last completed and committed tick
+    (``continuous.ticks``). None when neither is recorded.
 
     A rule that alerted on an earlier tick but skipped or failed on the
     scored one did not produce the scored alerts. Mode-excluded rules are
@@ -871,7 +886,8 @@ def _aml_rules_gate(metrics: PipelineMetrics) -> _GateResult:
     ran and by the sum of ``alerts_by_rule`` otherwise; a skip that is not
     in ``EXPECTED_SKIPS`` with its reason fails; with per-rule counts
     recorded, a rule of ``RULE_TARGETS`` that neither ran nor was an allowed
-    skip fails, and so does a rule outside it. With no per-rule counts the
+    skip fails, and so does a rule outside it; a loop run also allows the
+    model's ML1_model alerts and never requires them. With no per-rule counts the
     rule set is not measured: a warning, as the CLI says. A ``run --stage
     gold-finalize`` record is judged the same way; another single stage
     runs no detection. Continuous judges the status of the scored tick
@@ -881,20 +897,29 @@ def _aml_rules_gate(metrics: PipelineMetrics) -> _GateResult:
     record with no scored status and no logged tick rule status takes the
     rules from the per-rule time-to-detect lines (rules that alerted on some
     tick), with a warning that the scored rule set is not recorded.
+
+    Both modes fail a ``financial_scoring`` that reads ``not_scored``:
+    recall and false positives are the AML result, and a run whose answers
+    went unchecked is not a pass. A continuous not_scored that only follows
+    an earlier failure (``NOT_SCORED_RUN_FAILED``, ``NOT_SCORED_ENDED_EARLY``)
+    adds no reason. A record with no ``financial_scoring`` is not judged on it.
     """
-    from lakebench.benchmark.aml_queries import RULE_TARGETS
+    from lakebench.benchmark.aml_queries import LOOP_RULE_TARGETS, RULE_TARGETS
 
     res = _GateResult()
     if getattr(metrics, "stage_only", None) not in (None, "gold-finalize"):
         return res
-    mode = "continuous" if _is_sustained(metrics) else "batch"
+    mode = "continuous" if _is_sustained(metrics) else "loop" if _is_loop(metrics) else "batch"
     allowed = EXPECTED_SKIPS.get(("financial", mode), {})
     expected = set(RULE_TARGETS)
+    # The model's alerts are allowed in a loop run, never required: whether any
+    # were due is the ML detect stage's contract.
+    allowed_extra = set(LOOP_RULE_TARGETS) if mode == "loop" else set()
     if mode == "continuous":
         expected -= continuous_excluded_rules(metrics)
     gold_jobs = [j for j in metrics.jobs if j.job_type == "gold-finalize"]
     last = gold_jobs[-1] if gold_jobs else None
-    if mode == "batch" and last is None:
+    if mode in ("batch", "loop") and last is None:
         return res  # no gold stage: the layer_rows gate fails the run
     errors = dict(getattr(last, "rule_errors", None) or {})
     skipped = dict(getattr(last, "rules_skipped", None) or {})
@@ -917,7 +942,7 @@ def _aml_rules_gate(metrics: PipelineMetrics) -> _GateResult:
         elif "cap" in str(why):
             # An allowed skip on a Lakebench cap: the run passes, labelled.
             res.qualifiers.setdefault(RULE_CAPS, {})[rule] = str(why)
-    outside = sorted(executed - expected)
+    outside = sorted(executed - expected - allowed_extra)
     if outside:
         res.reasons.append(f"rules outside the expected set ran: {', '.join(outside)}")
     if mode == "continuous":
@@ -929,13 +954,12 @@ def _aml_rules_gate(metrics: PipelineMetrics) -> _GateResult:
             missing = sorted(expected - executed - set(skipped) - set(errors))
             if missing:
                 res.reasons.append(f"expected rules did not run: {', '.join(missing)}")
-    if mode == "batch":
-        scoring = getattr(metrics, "financial_scoring", None)
-        if isinstance(scoring, Mapping) and scoring.get("status") == "not_scored":
-            # Recall and false positives are the AML result; a run whose
-            # answers went unchecked is not a pass.
-            why = str(scoring.get("reason") or "no reason recorded")
+    scoring = getattr(metrics, "financial_scoring", None)
+    if isinstance(scoring, Mapping) and scoring.get("status") == "not_scored":
+        why = str(scoring.get("reason") or "no reason recorded")
+        if not why.startswith((NOT_SCORED_RUN_FAILED, NOT_SCORED_ENDED_EARLY)):
             res.reasons.append(f"AML scoring did not produce a result: {why}")
+    if mode in ("batch", "loop"):
         total = scoring.get("total_alerts") if isinstance(scoring, Mapping) else None
         if total is not None:
             if int(total) == 0:

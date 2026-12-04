@@ -1,0 +1,888 @@
+{
+ "run_id": "20261202-070825-7e28ff",
+ "start_time": "2026-12-02T14:08:25.832933+00:00",
+ "end_time": "2026-12-02T21:28:04.179180+00:00",
+ "config_snapshot": {
+  "workload_schema": "financial"
+ },
+ "pipeline_benchmark": {
+  "pipeline_mode": "loop",
+  "scale_factor": 10.0
+ },
+ "jobs": [
+  {
+   "job_name": "lakebench-loop-cleanup",
+   "job_type": "loop-cleanup",
+   "start_time": "2026-12-02T21:23:52.488395+00:00",
+   "end_time": "2026-12-02T21:25:16.913589+00:00",
+   "elapsed_seconds": 84.297395,
+   "success": true,
+   "error_message": null,
+   "input_rows": 0,
+   "output_rows": 0
+  }
+ ],
+ "loop": {
+  "status": "pass",
+  "failed_iteration": null,
+  "summary": {
+   "business_seconds_per_mrow": {
+    "first": 16.9805,
+    "last": 18.3058,
+    "growth": 1.078048,
+    "slope": 0.010695,
+    "per_iteration": [
+     22.9964,
+     16.9805,
+     19.3963,
+     19.0523,
+     19.365,
+     18.8614,
+     18.825,
+     18.7585,
+     18.7623,
+     18.9241,
+     18.457,
+     18.3058
+    ]
+   },
+   "business_seconds": {
+    "first": 1283.5900000000001,
+    "last": 2197.33,
+    "growth": 1.711863,
+    "slope": 82.661182,
+    "per_iteration": [
+     1635.6000000000001,
+     1283.5900000000001,
+     1552.19,
+     1609.0100000000002,
+     1721.69,
+     1760.78,
+     1841.1599999999999,
+     1918.0,
+     2001.83,
+     2102.96,
+     2133.3599999999997,
+     2197.33
+    ]
+   },
+   "investigator_p50_s": {
+    "first": 10.978,
+    "last": 14.041,
+    "growth": 1.279013,
+    "slope": 0.511627,
+    "per_iteration": [
+     11.362,
+     10.978,
+     11.34,
+     11.19,
+     12.462,
+     11.99,
+     13.701,
+     16.205,
+     15.67,
+     13.237,
+     17.388,
+     14.041
+    ]
+   },
+   "maintenance_s_per_gb": {
+    "first": 2.4246,
+    "last": 1.4708,
+    "growth": 0.606616,
+    "slope": -0.096392,
+    "per_iteration": [
+     2.6534,
+     2.4246,
+     2.2673,
+     2.1647,
+     2.0579,
+     1.8729,
+     1.8049,
+     1.7523,
+     1.5979,
+     1.5742,
+     1.5118,
+     1.4708
+    ]
+   },
+   "metadata_bytes_per_gb": {
+    "first": 734073.1444,
+    "last": 718690.5524,
+    "growth": 0.979045,
+    "slope": -1822.121438,
+    "per_iteration": [
+     756920.8311,
+     734073.1444,
+     722378.8416,
+     714621.6085,
+     709594.0419,
+     702938.0111,
+     694562.3404,
+     692322.1077,
+     696483.1867,
+     702555.9297,
+     709757.4046,
+     718690.5524
+    ]
+   }
+  },
+  "cleanup": {
+   "status": "pass",
+   "tag_prefix": "lbl_20261202_070825_7e28ff_be9af55d_c",
+   "seconds": 84.3,
+   "reason": null
+  }
+ },
+ "io": {
+  "intervals": [
+   {
+    "stage": "query",
+    "label": "benchmark",
+    "query": "FQ1_txn_full_scan",
+    "start": "2026-12-02T21:20:16.034+00:00",
+    "end": "2026-12-02T21:20:40.993+00:00"
+   },
+   {
+    "stage": "query",
+    "label": "benchmark",
+    "query": "FQ2_top_corridors_window",
+    "start": "2026-12-02T21:20:42.716+00:00",
+    "end": "2026-12-02T21:20:49.714+00:00"
+   },
+   {
+    "stage": "query",
+    "label": "benchmark",
+    "query": "FQ6_structuring_scan",
+    "start": "2026-12-02T21:20:51.420+00:00",
+    "end": "2026-12-02T21:20:59.738+00:00"
+   },
+   {
+    "stage": "query",
+    "label": "benchmark",
+    "query": "FQ3_entity_edge_risk",
+    "start": "2026-12-02T21:21:01.450+00:00",
+    "end": "2026-12-02T21:21:29.153+00:00"
+   },
+   {
+    "stage": "query",
+    "label": "benchmark",
+    "query": "FQ7_cross_border_concentration",
+    "start": "2026-12-02T21:21:30.820+00:00",
+    "end": "2026-12-02T21:21:40.284+00:00"
+   },
+   {
+    "stage": "query",
+    "label": "benchmark",
+    "query": "FQ4_running_balance_window",
+    "start": "2026-12-02T21:21:42.032+00:00",
+    "end": "2026-12-02T21:22:07.834+00:00"
+   },
+   {
+    "stage": "query",
+    "label": "benchmark",
+    "query": "FQ5_alert_triage",
+    "start": "2026-12-02T21:22:12.908+00:00",
+    "end": "2026-12-02T21:22:16.928+00:00"
+   },
+   {
+    "stage": "query",
+    "label": "benchmark",
+    "query": "FQ8_alert_to_entity_join",
+    "start": "2026-12-02T21:22:18.614+00:00",
+    "end": "2026-12-02T21:22:24.648+00:00"
+   },
+   {
+    "stage": "query",
+    "label": "benchmark",
+    "query": "IQ1_customer_360",
+    "start": "2026-12-02T21:22:26.501+00:00",
+    "end": "2026-12-02T21:22:32.060+00:00"
+   },
+   {
+    "stage": "query",
+    "label": "benchmark",
+    "query": "IQ2_case_activity_12m",
+    "start": "2026-12-02T21:22:33.841+00:00",
+    "end": "2026-12-02T21:22:38.890+00:00"
+   },
+   {
+    "stage": "query",
+    "label": "benchmark",
+    "query": "IQ3_counterparty_two_hop",
+    "start": "2026-12-02T21:22:40.699+00:00",
+    "end": "2026-12-02T21:22:47.904+00:00"
+   },
+   {
+    "stage": "query",
+    "label": "benchmark",
+    "query": "IQ4_open_cases_over_60_days",
+    "start": "2026-12-02T21:22:49.639+00:00",
+    "end": "2026-12-02T21:22:53.697+00:00"
+   }
+  ]
+ },
+ "financial_scoring": {},
+ "cycles": [
+  {
+   "cycle_index": 0,
+   "datagen_elapsed_seconds": 170.57,
+   "datagen_start": "2026-12-02T14:08:32.213451+00:00",
+   "datagen_end": "2026-12-02T14:11:27.338994+00:00",
+   "jobs": [
+    {
+     "job_name": "lakebench-bronze-verify",
+     "job_type": "bronze-verify",
+     "start_time": "2026-12-02T14:11:27.341031+00:00",
+     "end_time": "2026-12-02T14:12:53.913589+00:00",
+     "elapsed_seconds": 86.430925,
+     "success": true,
+     "error_message": null,
+     "input_rows": 71124222,
+     "output_rows": 71124222
+    },
+    {
+     "job_name": "lakebench-silver-build",
+     "job_type": "silver-build",
+     "start_time": "2026-12-02T14:12:58.924003+00:00",
+     "end_time": "2026-12-02T14:18:42.913589+00:00",
+     "elapsed_seconds": 343.865424,
+     "success": true,
+     "error_message": null,
+     "input_rows": 71124222,
+     "output_rows": 71124222
+    },
+    {
+     "job_name": "lakebench-gold-finalize",
+     "job_type": "gold-finalize",
+     "start_time": "2026-12-02T14:18:46.775250+00:00",
+     "end_time": "2026-12-02T14:38:07.282589+00:00",
+     "elapsed_seconds": 1160.380756,
+     "success": true,
+     "error_message": null,
+     "input_rows": 71124222,
+     "output_rows": 2367751,
+     "alerts_by_rule": {
+      "W5_sanctions_match": 1092,
+      "W6_pep_counterparty": 2710,
+      "W2_structuring": 7924,
+      "W3_round_tripping": 2490,
+      "W17_layering_chain": 127959,
+      "W4_risk_propagation": 733590,
+      "W7_cross_border_high_risk": 1377754,
+      "W8_dormant_reactivation": 114232
+     },
+     "tm_ops": {
+      "funnel": {
+       "escalated": 179048
+      },
+      "alerts_by_disposition": {
+       "pending_l1": 30450
+      }
+     }
+    },
+    {
+     "job_name": "lakebench-loop-tag",
+     "job_type": "loop-tag",
+     "start_time": "2026-12-02T14:38:19.859717+00:00",
+     "end_time": "2026-12-02T14:39:04.913589+00:00",
+     "elapsed_seconds": 44.920588,
+     "success": true,
+     "error_message": null,
+     "input_rows": 0,
+     "output_rows": 0
+    }
+   ],
+   "loop": {
+    "k": 1,
+    "window": {
+     "start": "2026-12-02T14:08:32.213451+00:00",
+     "end": "2026-12-02T14:43:51.112147+00:00"
+    },
+    "history_rows": 71124222,
+    "stages": {
+     "datagen": {
+      "status": "pass",
+      "seconds": 170.57,
+      "load_class": "business",
+      "reason": null
+     },
+     "bronze-verify": {
+      "status": "pass",
+      "seconds": 86.43,
+      "load_class": "business",
+      "reason": null
+     },
+     "silver-build": {
+      "status": "pass",
+      "seconds": 343.87,
+      "load_class": "business",
+      "reason": null
+     },
+     "gold-finalize": {
+      "status": "pass",
+      "seconds": 1160.38,
+      "load_class": "business",
+      "reason": null
+     },
+     "gates": {
+      "status": "pass",
+      "seconds": 0.0,
+      "load_class": "measurement",
+      "reason": null
+     },
+     "tag": {
+      "status": "pass",
+      "seconds": 44.92,
+      "load_class": "business",
+      "reason": null
+     }
+    },
+    "status": "pass",
+    "reason": null,
+    "months": {
+     "complete": [
+      "2022-02",
+      "2022-03"
+     ],
+     "new": [
+      "2022-03"
+     ]
+    },
+    "system": {
+     "spark": {
+      "business_seconds": 1635.6000000000001
+     },
+     "normalised": {
+      "business_seconds_per_mrow": 22.9964,
+      "business_core_seconds_per_mrow": 427.9965,
+      "metadata_bytes_per_gb": 756920.8311,
+      "maintenance_s_per_gb": 2.6534
+     },
+     "investigators": {
+      "sessions_requested": 8,
+      "sessions_run": 8,
+      "window": {
+       "start": "2026-12-02T14:39:13.202389Z",
+       "end": "2026-12-02T14:40:03.508862Z",
+       "clock": "lakebench host (UTC)"
+      },
+      "status": "pass"
+     },
+     "investigator_p50_s": 11.362,
+     "storage": {
+      "layers": {
+       "bronze": {
+        "physical_bytes": 63900816.0,
+        "current_bytes": 22639263.0,
+        "multiple": 2.8226
+       },
+       "silver": {
+        "physical_bytes": 27505774284.0,
+        "current_bytes": 26315761504.0,
+        "multiple": 1.0452
+       },
+       "gold": {
+        "physical_bytes": 1400577676.0,
+        "current_bytes": 1130119635.0,
+        "multiple": 1.2393
+       }
+      },
+      "tags_live": 1
+     },
+     "maintenance": {
+      "maintenance_s": 65.03
+     },
+     "reproduce": {
+      "skipped": "no iteration old enough"
+     },
+     "platform": {
+      "duration_seconds": 2118.898696,
+      "collection_error": "18 of 48 pods returned no CPU series"
+     }
+    },
+    "business": {
+     "alerts": {
+      "W5_sanctions_match": 1092,
+      "W6_pep_counterparty": 2710,
+      "W2_structuring": 7924,
+      "W3_round_tripping": 2490,
+      "W17_layering_chain": 127959,
+      "W4_risk_propagation": 733590,
+      "W7_cross_border_high_risk": 1377754,
+      "W8_dormant_reactivation": 114232
+     }
+    }
+   }
+  },
+  {
+   "cycle_index": 1,
+   "datagen_elapsed_seconds": 10.03,
+   "datagen_start": "2026-12-02T14:43:52.047727+00:00",
+   "datagen_end": "2026-12-02T14:44:02.229278+00:00",
+   "jobs": [
+    {
+     "job_name": "lakebench-bronze-verify",
+     "job_type": "bronze-verify",
+     "start_time": "2026-12-02T14:44:02.231170+00:00",
+     "end_time": "2026-12-02T14:45:28.913589+00:00",
+     "elapsed_seconds": 86.561901,
+     "success": true,
+     "error_message": null,
+     "input_rows": 75591781,
+     "output_rows": 75591781
+    },
+    {
+     "job_name": "lakebench-silver-build",
+     "job_type": "silver-build",
+     "start_time": "2026-12-02T14:45:33.783968+00:00",
+     "end_time": "2026-12-02T14:48:56.913589+00:00",
+     "elapsed_seconds": 202.992592,
+     "success": true,
+     "error_message": null,
+     "input_rows": 4467559,
+     "output_rows": 75591781
+    },
+    {
+     "job_name": "lakebench-gold-finalize",
+     "job_type": "gold-finalize",
+     "start_time": "2026-12-02T14:49:01.132045+00:00",
+     "end_time": "2026-12-02T15:00:01.132589+00:00",
+     "elapsed_seconds": 659.883227,
+     "success": true,
+     "error_message": null,
+     "input_rows": 75591781,
+     "output_rows": 2482432,
+     "alerts_by_rule": {
+      "W5_sanctions_match": 1156,
+      "W6_pep_counterparty": 2864,
+      "W2_structuring": 8273,
+      "W3_round_tripping": 2642,
+      "W17_layering_chain": 134035,
+      "W4_risk_propagation": 745562,
+      "W7_cross_border_high_risk": 1464870,
+      "W8_dormant_reactivation": 123030
+     },
+     "tm_ops": {
+      "funnel": {
+       "escalated": 192187
+      },
+      "alerts_by_disposition": {
+       "pending_l1": 40906
+      }
+     }
+    },
+    {
+     "job_name": "lakebench-loop-tag",
+     "job_type": "loop-tag",
+     "start_time": "2026-12-02T15:00:11.928501+00:00",
+     "end_time": "2026-12-02T15:00:57.913589+00:00",
+     "elapsed_seconds": 45.843627,
+     "success": true,
+     "error_message": null,
+     "input_rows": 0,
+     "output_rows": 0
+    },
+    {
+     "job_name": "lakebench-loop-train",
+     "job_type": "loop-train",
+     "start_time": "2026-12-02T15:01:03.490677+00:00",
+     "end_time": "2026-12-02T15:05:51.913589+00:00",
+     "elapsed_seconds": 288.316992,
+     "success": true,
+     "error_message": null,
+     "input_rows": 0,
+     "output_rows": 0
+    }
+   ],
+   "loop": {
+    "k": 2,
+    "window": {
+     "start": "2026-12-02T14:43:52.047727+00:00",
+     "end": "2026-12-02T15:10:31.658964+00:00"
+    },
+    "history_rows": 75591781,
+    "stages": {
+     "datagen": {
+      "status": "pass",
+      "seconds": 10.03,
+      "load_class": "business",
+      "reason": null
+     },
+     "bronze-verify": {
+      "status": "pass",
+      "seconds": 86.56,
+      "load_class": "business",
+      "reason": null
+     },
+     "silver-build": {
+      "status": "pass",
+      "seconds": 202.99,
+      "load_class": "business",
+      "reason": null
+     },
+     "gold-finalize": {
+      "status": "pass",
+      "seconds": 659.88,
+      "load_class": "business",
+      "reason": null
+     },
+     "gates": {
+      "status": "pass",
+      "seconds": 0.0,
+      "load_class": "measurement",
+      "reason": null
+     },
+     "tag": {
+      "status": "pass",
+      "seconds": 45.84,
+      "load_class": "business",
+      "reason": null
+     },
+     "train": {
+      "status": "pass",
+      "seconds": 288.32,
+      "load_class": "business",
+      "reason": null
+     }
+    },
+    "status": "pass",
+    "reason": null,
+    "months": {
+     "complete": [
+      "2022-03",
+      "2022-04"
+     ],
+     "new": [
+      "2022-04"
+     ]
+    },
+    "system": {
+     "spark": {
+      "business_seconds": 1283.5900000000001
+     },
+     "normalised": {
+      "business_seconds_per_mrow": 16.9805,
+      "business_core_seconds_per_mrow": 298.2181,
+      "metadata_bytes_per_gb": 734073.1444,
+      "maintenance_s_per_gb": 2.4246
+     },
+     "investigators": {
+      "sessions_requested": 8,
+      "sessions_run": 8,
+      "window": {
+       "start": "2026-12-02T15:05:58.804356Z",
+       "end": "2026-12-02T15:06:44.772099Z",
+       "clock": "lakebench host (UTC)"
+      },
+      "status": "pass"
+     },
+     "investigator_p50_s": 10.978,
+     "storage": {
+      "layers": {
+       "bronze": {
+        "physical_bytes": 86718497.0,
+        "current_bytes": 22787014.0,
+        "multiple": 3.8056
+       },
+       "silver": {
+        "physical_bytes": 29418003423.0,
+        "current_bytes": 28227715986.0,
+        "multiple": 1.0422
+       },
+       "gold": {
+        "physical_bytes": 2600863422.0,
+        "current_bytes": 1200123724.0,
+        "multiple": 2.1672
+       }
+      },
+      "tags_live": 2
+     },
+     "maintenance": {
+      "maintenance_s": 63.74
+     },
+     "reproduce": {
+      "skipped": "no iteration old enough"
+     },
+     "platform": {
+      "duration_seconds": 1599.611237,
+      "collection_error": "6 of 42 pods returned no CPU series"
+     }
+    },
+    "business": {
+     "alerts": {
+      "W5_sanctions_match": 1156,
+      "W6_pep_counterparty": 2864,
+      "W2_structuring": 8273,
+      "W3_round_tripping": 2642,
+      "W17_layering_chain": 134035,
+      "W4_risk_propagation": 745562,
+      "W7_cross_border_high_risk": 1464870,
+      "W8_dormant_reactivation": 123030
+     },
+     "model": {
+      "trained": true,
+      "promoted": true,
+      "reason": "no production model",
+      "ap_challenger": 0.154,
+      "ap_production": null,
+      "version_in_production": "v2",
+      "units": 1104068,
+      "positives": 35402,
+      "censored_units": 5184,
+      "train_rows": 554656,
+      "sample_fraction": 1.0,
+      "eval_units": 549412,
+      "eval_positives": 18247
+     },
+     "ml_only_escalations": 0
+    }
+   }
+  },
+  {
+   "cycle_index": 5,
+   "datagen_elapsed_seconds": 10.03,
+   "datagen_start": "2026-12-02T16:48:30.228204+00:00",
+   "datagen_end": "2026-12-02T16:48:40.399127+00:00",
+   "jobs": [
+    {
+     "job_name": "lakebench-bronze-verify",
+     "job_type": "bronze-verify",
+     "start_time": "2026-12-02T16:48:40.401061+00:00",
+     "end_time": "2026-12-02T16:50:12.913589+00:00",
+     "elapsed_seconds": 92.37851,
+     "success": true,
+     "error_message": null,
+     "input_rows": 93353639,
+     "output_rows": 93353639
+    },
+    {
+     "job_name": "lakebench-silver-build",
+     "job_type": "silver-build",
+     "start_time": "2026-12-02T16:50:17.005824+00:00",
+     "end_time": "2026-12-02T16:53:51.913589+00:00",
+     "elapsed_seconds": 214.765113,
+     "success": true,
+     "error_message": null,
+     "input_rows": 4446387,
+     "output_rows": 93353639
+    },
+    {
+     "job_name": "lakebench-gold-finalize",
+     "job_type": "gold-finalize",
+     "start_time": "2026-12-02T16:53:54.447721+00:00",
+     "end_time": "2026-12-02T17:09:50.130589+00:00",
+     "elapsed_seconds": 748.602704,
+     "success": true,
+     "error_message": null,
+     "input_rows": 93353639,
+     "output_rows": 2976667,
+     "alerts_by_rule": {
+      "W5_sanctions_match": 1409,
+      "W6_pep_counterparty": 3507,
+      "W2_structuring": 10319,
+      "W3_round_tripping": 3273,
+      "W17_layering_chain": 166464,
+      "W4_risk_propagation": 797549,
+      "W7_cross_border_high_risk": 1808741,
+      "W8_dormant_reactivation": 162865,
+      "ML1_model": 22540
+     },
+     "tm_ops": {
+      "funnel": {
+       "escalated": 258236
+      },
+      "alerts_by_disposition": {
+       "pending_l1": 29267
+      }
+     }
+    },
+    {
+     "job_name": "lakebench-loop-ml-detect",
+     "job_type": "loop-ml-detect",
+     "start_time": "2026-12-02T16:53:54.447939+00:00",
+     "end_time": "2026-12-02T16:57:14.913589+00:00",
+     "elapsed_seconds": 200.342703,
+     "success": true,
+     "error_message": null,
+     "input_rows": 0,
+     "output_rows": 0
+    },
+    {
+     "job_name": "lakebench-loop-tag",
+     "job_type": "loop-tag",
+     "start_time": "2026-12-02T17:10:02.266825+00:00",
+     "end_time": "2026-12-02T17:10:48.913589+00:00",
+     "elapsed_seconds": 46.522104,
+     "success": true,
+     "error_message": null,
+     "input_rows": 0,
+     "output_rows": 0
+    },
+    {
+     "job_name": "lakebench-loop-train",
+     "job_type": "loop-train",
+     "start_time": "2026-12-02T17:10:53.639782+00:00",
+     "end_time": "2026-12-02T17:18:31.913589+00:00",
+     "elapsed_seconds": 458.168213,
+     "success": true,
+     "error_message": null,
+     "input_rows": 0,
+     "output_rows": 0
+    }
+   ],
+   "loop": {
+    "k": 6,
+    "window": {
+     "start": "2026-12-02T16:48:30.228204+00:00",
+     "end": "2026-12-02T17:23:13.921548+00:00"
+    },
+    "history_rows": 93353639,
+    "stages": {
+     "datagen": {
+      "status": "pass",
+      "seconds": 10.03,
+      "load_class": "business",
+      "reason": null
+     },
+     "bronze-verify": {
+      "status": "pass",
+      "seconds": 92.38,
+      "load_class": "business",
+      "reason": null
+     },
+     "silver-build": {
+      "status": "pass",
+      "seconds": 214.77,
+      "load_class": "business",
+      "reason": null
+     },
+     "ml-detect": {
+      "status": "pass",
+      "seconds": 200.34,
+      "load_class": "business",
+      "reason": null
+     },
+     "gold-finalize": {
+      "status": "pass",
+      "seconds": 748.6,
+      "load_class": "business",
+      "reason": null
+     },
+     "gates": {
+      "status": "pass",
+      "seconds": 0.0,
+      "load_class": "measurement",
+      "reason": null
+     },
+     "tag": {
+      "status": "pass",
+      "seconds": 46.52,
+      "load_class": "business",
+      "reason": null
+     },
+     "train": {
+      "status": "pass",
+      "seconds": 458.17,
+      "load_class": "business",
+      "reason": null
+     }
+    },
+    "status": "pass",
+    "reason": null,
+    "months": {
+     "complete": [
+      "2022-07",
+      "2022-08"
+     ],
+     "new": [
+      "2022-08"
+     ]
+    },
+    "system": {
+     "spark": {
+      "business_seconds": 1760.78
+     },
+     "normalised": {
+      "business_seconds_per_mrow": 18.8614,
+      "business_core_seconds_per_mrow": 324.6946,
+      "metadata_bytes_per_gb": 702938.0111,
+      "maintenance_s_per_gb": 1.8729
+     },
+     "investigators": {
+      "sessions_requested": 8,
+      "sessions_run": 8,
+      "window": {
+       "start": "2026-12-02T17:18:39.433706Z",
+       "end": "2026-12-02T17:19:24.997876Z",
+       "clock": "lakebench host (UTC)"
+      },
+      "status": "pass"
+     },
+     "investigator_p50_s": 11.99,
+     "storage": {
+      "layers": {
+       "bronze": {
+        "physical_bytes": 176961223.0,
+        "current_bytes": 23388062.0,
+        "multiple": 7.5663
+       },
+       "silver": {
+        "physical_bytes": 37080629560.0,
+        "current_bytes": 35802051487.0,
+        "multiple": 1.0357
+       },
+       "gold": {
+        "physical_bytes": 8224881796.0,
+        "current_bytes": 1529327613.0,
+        "multiple": 5.3781
+       }
+      },
+      "tags_live": 6
+     },
+     "maintenance": {
+      "maintenance_s": 62.45
+     },
+     "reproduce": {
+      "reproduce_s": 4.29,
+      "rows": 107,
+      "status": "pass"
+     },
+     "platform": {
+      "duration_seconds": 2083.693344,
+      "collection_error": "6 of 47 pods returned no CPU series"
+     }
+    },
+    "business": {
+     "alerts": {
+      "W5_sanctions_match": 1409,
+      "W6_pep_counterparty": 3507,
+      "W2_structuring": 10319,
+      "W3_round_tripping": 3273,
+      "W17_layering_chain": 166464,
+      "W4_risk_propagation": 797549,
+      "W7_cross_border_high_risk": 1808741,
+      "W8_dormant_reactivation": 162865,
+      "ML1_model": 22540
+     },
+     "model": {
+      "trained": true,
+      "promoted": false,
+      "reason": "challenger gained 0.002, under the 0.01 margin",
+      "ap_challenger": 0.168,
+      "ap_production": 0.166,
+      "version_in_production": "v2",
+      "units": 3320211,
+      "positives": 99295,
+      "censored_units": 4630,
+      "train_rows": 2769448,
+      "sample_fraction": 1.0,
+      "eval_units": 550763,
+      "eval_positives": 18023
+     },
+     "ml_only_escalations": 2460
+    }
+   }
+  }
+ ]
+}

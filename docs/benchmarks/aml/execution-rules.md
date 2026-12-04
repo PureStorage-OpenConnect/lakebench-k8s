@@ -22,7 +22,8 @@
 A publishable AML result is a full batch `lakebench run` without `--stage`
 or `--skip-benchmark`, on an unverified or supported composition, with
 verdict PASSED. A continuous run's alerts depend on when ticks ran, so it
-cannot show matching answers.
+cannot show matching answers. A loop run compares only with a loop run
+([4.6](loop.md#46-loop-mode)).
 
 ## 7.2 Permitted tuning (still publishable)
 
@@ -143,5 +144,5 @@ They are not tuned to any result.
   count.
 - Scoring matches planted payments against `related_txn_ids`, so a cut alert
   can miss planted payments past the cut.
-  [8.4](scoring.md#84-aml-scoring-reported-a-batch-run-without-a-result-fails)
+  [8.4](scoring.md#84-aml-scoring-reported-a-run-without-a-result-fails)
   says how a bounded recall is labelled.

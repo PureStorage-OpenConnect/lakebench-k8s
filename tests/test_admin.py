@@ -187,7 +187,7 @@ class TestReclaimBucket:
             r = runner.invoke(admin_app, ["reclaim-bucket", "some-bucket", str(yaml_path)])
         assert r.exit_code == 0, r.output
         mock_tag.assert_called_once()
-        # SAF-10: the claim carries this cluster's stamp.
+        # The claim carries this cluster's stamp.
         assert mock_tag.call_args.kwargs["cluster"] == "fp1"
         # The tag names the workload, as deploy's tag does.
         assert mock_tag.call_args.kwargs["workload_schema"] == "customer360"

@@ -144,7 +144,7 @@ class TestPreconditionRefusal:
         # Not completed: the old incarnation's delete never happened here.
         assert result.status is DeploymentStatus.FAILED
         assert "newer" in result.message
-        assert result.details["refusal"] == "destroy.redeployed"  # exit 3 (CLI-1)
+        assert result.details["refusal"] == "destroy.redeployed"  # exit 3
         cluster.delete_namespace.assert_called_once_with("ns-a", uid="uid-1")
 
 

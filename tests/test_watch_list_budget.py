@@ -1,4 +1,4 @@
-"""SD-12 (DEP-5): watch-list mutations finish inside the lease's hold budget
+"""Watch-list mutations finish inside the lease's hold budget
 and fail closed when they cannot.
 
 Covers: the strict remove honours a failed operator restart; a spent budget

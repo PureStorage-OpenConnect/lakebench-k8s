@@ -269,6 +269,8 @@ class PipelineMode(str, Enum):
     - continuous: concurrent jobs over a corpus that keeps arriving, with
       periodic gold recomputation (bronze-ingest + silver-stream +
       gold-refresh)
+    - loop: the AML workload run as a sequence of iterations over a growing
+      corpus, each one the batch pipeline over one more month
 
     ``continuous`` is the canonical name. ``sustained`` is the alias: ``PipelineMode.SUSTAINED`` is the
     same member as ``PipelineMode.CONTINUOUS``, ``PipelineMode("sustained")``
@@ -280,6 +282,7 @@ class PipelineMode(str, Enum):
     BATCH = "batch"
     CONTINUOUS = "continuous"
     SUSTAINED = "continuous"  # alias of CONTINUOUS, not a separate member
+    LOOP = "loop"
 
     @classmethod
     def _missing_(cls, value: object) -> PipelineMode | None:
@@ -305,20 +308,19 @@ def investigator_sessions_problem(
     (unset, or every condition holds). The one predicate for the load-time
     refusal (``check_mode=False``: workload, TM operations and engine) and
     ``run``'s (``cli._run_args.RUN_RULES``: also the run's resolved mode).
-    *run_mode* is ``batch`` or ``continuous``; None reads the config's
-    pipeline mode. The text names every condition that fails."""
+    *run_mode* is ``batch``, ``continuous`` or ``loop``; None reads the
+    config's pipeline mode. The text names every condition that fails."""
     n = arch.benchmark.investigator_sessions
     if n is None:
         return None
     workload = arch.workload
-    continuous = (
-        run_mode == "continuous" if run_mode is not None else is_continuous_mode(arch.pipeline.mode)
-    )
+    mode = run_mode if run_mode is not None else getattr(arch.pipeline.mode, "value", None)
+    runs_sessions = is_continuous_mode(mode) or mode == PipelineMode.LOOP.value
     missing: list[str] = []
     if workload.schema_type.value != "financial":
         missing.append(f"the workload is {workload.schema_type.value}, not financial")
-    if check_mode and not continuous:
-        missing.append("the run is batch, not continuous")
+    if check_mode and not runs_sessions:
+        missing.append("the run is batch, not continuous or loop")
     if workload.schema_type.value == "financial" and not workload.tm_operations.enabled:
         missing.append("workload.tm_operations.enabled is false")
     engine = arch.query_engine.type.value
@@ -328,7 +330,61 @@ def investigator_sessions_problem(
         return None
     return (
         f"architecture.benchmark.investigator_sessions ({n}) runs only on an AML continuous run "
-        "with TM operations on a trino query engine: " + "; ".join(missing)
+        "with TM operations on a trino query engine, or on an AML loop run with the same: "
+        + "; ".join(missing)
+    )
+
+
+#: The iterations a loop run takes: one per month after the starting history.
+LOOP_MIN_CYCLES = 3
+LOOP_MAX_CYCLES = 45
+
+
+def loops_problem(arch: Any) -> str | None:
+    """Why ``architecture.workload.loop`` or ``pipeline.mode: loop`` cannot
+    load, or None. A loop run needs the AML workload on Spark and Trino over
+    Iceberg and a Hive or Polaris catalog, the simulated TM operations (the
+    loop learns from their dispositions) and the pre-benchmark maintenance
+    (each iteration closes with it), and no retention_workload (the iteration
+    tags hold the snapshots it needs). The iteration count is checked by
+    ``ProcessingConfig``."""
+    if arch.pipeline.mode != PipelineMode.LOOP:
+        if arch.workload.loop is None:
+            return None
+        return (
+            "architecture.workload.loop applies only when pipeline.mode is loop "
+            f"(the mode is {arch.pipeline.mode.value})"
+        )
+    workload = arch.workload
+    missing: list[str] = []
+    if workload.schema_type.value != "financial":
+        missing.append(f"the workload is {workload.schema_type.value}, not financial")
+    if arch.pipeline_engine.value != "spark":
+        missing.append(f"the pipeline engine is {arch.pipeline_engine.value}, not spark")
+    engine = arch.query_engine.type.value
+    if engine != "trino":
+        missing.append(f"the query engine is {engine}, not trino")
+    table_format = arch.table_format.type.value
+    if table_format != "iceberg":
+        missing.append(f"the table format is {table_format}, not iceberg")
+    catalog = arch.catalog.type.value
+    if catalog not in ("hive", "polaris"):
+        missing.append(f"the catalog is {catalog}, not hive or polaris")
+    if not workload.tm_operations.enabled:
+        missing.append("workload.tm_operations.enabled is false")
+    if not arch.pipeline.pre_benchmark_maintenance:
+        missing.append("architecture.pipeline.pre_benchmark_maintenance is false")
+    if workload.retention_workload:
+        missing.append(
+            "workload.retention_workload is true, but a loop keeps the snapshots it needs "
+            "through the iteration tags, so retention_workload must be false (or unset)"
+        )
+    if not missing:
+        return None
+    return (
+        "pipeline.mode loop runs only the AML workload on Spark and Trino over Iceberg with a "
+        "Hive or Polaris catalog, TM operations on and pre-benchmark maintenance on: "
+        + "; ".join(missing)
     )
 
 
@@ -393,22 +449,22 @@ class ImagesConfig(ConfigModel):
     AML as successive 24-month periods of the same bank, Customer360 as successive
     time slices.
     """
-    spark: str = "apache/spark:4.1.3-python3"
+    spark: str = "apache/spark:4.1.4-python3"
     """Spark runtime image. Unset: the image of the config's recipe (or of the recipe its
-    components name): `4.1.3-python3` on every recipe; `4.0.2-python3` instead when the
+    components name): `4.1.4-python3` on every recipe; `4.0.2-python3` instead when the
     config writes a table format version Spark 4.1 cannot run (Delta 4.0.0).
     """
     postgres: str = "postgres:18"  # Tested with 17 and 18
     """PostgreSQL image (metadata backend)."""
-    polaris: str = "apache/polaris:1.8.0"
+    polaris: str = "apache/polaris:1.9.0"
     """Apache Polaris REST catalog image."""
-    polaris_admin_tool: str = "apache/polaris-admin-tool:1.8.0"
+    polaris_admin_tool: str = "apache/polaris-admin-tool:1.9.0"
     """Polaris admin tool image; bootstraps the Polaris metastore on a Polaris recipe."""
     unity: str = (
         "unitycatalog/unitycatalog:main"  # OSS Unity has no version tags; :main tracks 0.4.x
     )
     """Unity Catalog server image (Unity catalog only; no recipe uses it)."""
-    trino: str = "trinodb/trino:483"
+    trino: str = "trinodb/trino:484"
     """Trino query engine image."""
     duckdb: str = "python:3.11-slim"
     """Python image the DuckDB query engine pod runs in; DuckDB itself is pinned by
@@ -649,8 +705,8 @@ class SparkOperatorConfig(ConfigModel):
     """
     namespace: str = "spark-operator"
     """Namespace for the Spark Operator."""
-    # 2.5.1 still does not inject webhook volumes; the SparkApplication template works around it.
-    version: str = "2.5.1"
+    # 2.6.0 still does not inject webhook volumes; the SparkApplication template works around it.
+    version: str = "2.6.0"
     """Chart version a fresh `admin install` uses. v2.x required. An installed operator keeps
     its version."""
 
@@ -931,7 +987,7 @@ class PostgresConfig(ConfigModel):
     """PVC size for PostgreSQL data."""
     storage_class: str = ""  # Empty = default storage class
     """StorageClass for PostgreSQL PVC. Empty = cluster default StorageClass (requires one to
-    exist -- see [Prerequisites](getting-started.md#default-storageclass)).
+    exist -- see [Prerequisites](getting-started.md#before-you-start)).
     """
 
 
@@ -1357,7 +1413,7 @@ class DuckDBConfig(ConfigModel):
     # Pinned, not floating: a bare `pip install duckdb` lets two runs weeks
     # apart compare different engines and report the difference as a result.
     # Local run-to-run spread is 0.9%, so the noise floor would not show it.
-    version: str = "1.5.6"
+    version: str = "2.0.1"
     """DuckDB version installed at deploy time. Keep it pinned: an unpinned install takes
     whatever is current, so two runs weeks apart can query with different engines.
     """
@@ -1713,9 +1769,11 @@ class ProcessingConfig(ConfigModel):
     of the CPU budget; any value other than `medallion` prints a warning.
     """
     mode: PipelineMode = PipelineMode.BATCH
-    """Pipeline execution mode: `batch` (sequential medallion jobs) or `continuous` (concurrent
-    jobs over arriving data). `sustained` is accepted as a deprecated alias. The
-    `--continuous` CLI flag overrides this.
+    """Pipeline execution mode: `batch` (sequential medallion jobs), `continuous` (concurrent
+    jobs over arriving data) or `loop` (the AML workload as one batch pipeline pass per month
+    of a growing corpus; `cycles` is the number of months). `sustained` is accepted as a
+    deprecated alias of `continuous`. The `--continuous` CLI flag overrides `batch`; a loop
+    config refuses it.
     """
     # The mode the config file set, when `run --continuous` replaced it on the
     # run's copy (cli/_run.py); the run record names the command line.
@@ -1726,8 +1784,8 @@ class ProcessingConfig(ConfigModel):
         le=50,
         description=(
             "Batch iterations (1--50). Cycle 1 is full overwrite; cycles 2+ are incremental "
-            "append/merge. Simulates multi-day lakehouse behavior. Only valid when `mode: batch`. "
-            "See [Multi-Cycle Batch](#multi-cycle-batch)."
+            "append/merge. Simulates multi-day lakehouse behavior. Only valid when `mode: batch` "
+            "or `mode: loop`; a loop run takes 3 to 45. See [Multi-Cycle Batch](#multi-cycle-batch)."
         ),
     )
     pre_benchmark_maintenance: bool = Field(
@@ -1811,11 +1869,17 @@ class ProcessingConfig(ConfigModel):
 
     @model_validator(mode="after")
     def _validate_cycles(self) -> ProcessingConfig:
-        """Ensure cycles > 1 is only used with batch mode."""
-        if self.cycles > 1 and self.mode != PipelineMode.BATCH:
+        """Ensure cycles > 1 is only used with batch or loop mode, and that a
+        loop run takes 3 to 45 iterations."""
+        if self.cycles > 1 and self.mode not in (PipelineMode.BATCH, PipelineMode.LOOP):
             raise ValueError(
-                "cycles > 1 requires pipeline mode 'batch' (continuous mode has its own "
-                "iteration model)"
+                "cycles > 1 requires pipeline mode 'batch' or 'loop' (continuous mode has its "
+                "own iteration model)"
+            )
+        if self.mode == PipelineMode.LOOP and not LOOP_MIN_CYCLES <= self.cycles <= LOOP_MAX_CYCLES:
+            raise ValueError(
+                f"loop mode runs {LOOP_MIN_CYCLES} to {LOOP_MAX_CYCLES} iterations, "
+                f"cycles is {self.cycles}"
             )
         return self
 
@@ -2132,6 +2196,56 @@ class TmOperationsConfig(ConfigModel):
         }
 
 
+class LoopModelConfig(ConfigModel):
+    """The model the loop trains each iteration from the second."""
+
+    train_max_rows: int = Field(
+        default=20_000_000,
+        ge=100_000,
+        le=200_000_000,
+        description=(
+            "Most rows a challenger trains on. Training keeps every alert the "
+            "analysts escalated and samples the rest to fit; the record states the "
+            "fraction kept when the cap binds"
+        ),
+    )
+
+
+class LoopMlAlertsConfig(ConfigModel):
+    """The alerts the loop's model raises."""
+
+    share_of_rule_alerts: float = Field(
+        default=0.03,
+        ge=0,
+        le=0.5,
+        description=(
+            "Model alerts raised each month, as a share of that month's rule alerts. "
+            "They go to customers no rule alerted that month, highest score first; "
+            "0 scores customers and raises none"
+        ),
+    )
+
+
+class LoopConfig(ConfigModel):
+    """Loop mode settings, written as `workload.loop` (accepted only when
+    `pipeline.mode` is `loop`).
+
+    A loop run takes every setting from the rest of the config and from
+    constants; the block marks the run as a loop and holds the settings the
+    loop's own stages add.
+    """
+
+    seed: int = Field(
+        default=7,
+        ge=0,
+        description="Seed of the loop's hash-based selections and of the model it trains",
+    )
+    model: LoopModelConfig = Field(default_factory=LoopModelConfig)
+    """The model the loop trains and promotes."""
+    ml_alerts: LoopMlAlertsConfig = Field(default_factory=LoopMlAlertsConfig)
+    """The alerts the promoted model raises."""
+
+
 class WorkloadConfig(ConfigModel):
     """Workload/data generation configuration."""
 
@@ -2188,6 +2302,10 @@ class WorkloadConfig(ConfigModel):
     # Financial transaction-monitoring operations layer.
     tm_operations: TmOperationsConfig = Field(default_factory=TmOperationsConfig)
     """AML: the simulated transaction-monitoring operations on top of the alerts."""
+
+    loop: LoopConfig | None = None
+    """AML loop mode: the loop's settings. Accepted only when `pipeline.mode` is `loop`;
+    left out, a loop run uses every default."""
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -2300,7 +2418,7 @@ WORKLOAD_TABLE_FORMATS: dict[str, tuple[str, ...]] = {
 }
 WORKLOAD_MODES: dict[str, tuple[str, ...]] = {
     "customer360": ("batch", "continuous"),
-    "financial": ("batch", "continuous"),
+    "financial": ("batch", "continuous", "loop"),
 }
 _WORKLOAD_LABELS = {"customer360": "Customer 360", "financial": "financial (AML)"}
 
@@ -2837,6 +2955,15 @@ class ArchitectureConfig(ConfigModel):
         return self
 
     @model_validator(mode="after")
+    def validate_loop(self) -> ArchitectureConfig:
+        """Refuse ``workload.loop`` outside loop mode, and loop mode off the
+        AML recipe it runs on."""
+        problem = loops_problem(self)
+        if problem:
+            raise ValueError(problem)
+        return self
+
+    @model_validator(mode="after")
     def validate_workload_compatibility(self) -> ArchitectureConfig:
         """Refuse a workload on a table format or mode it does not declare."""
         problem = workload_compatibility_problem(
@@ -2931,16 +3058,16 @@ class ObservabilityConfig(ConfigModel):
     """Prometheus data retention."""
     storage: str = "10Gi"
     """Prometheus PVC size."""
-    prometheus_image: str = "quay.io/prometheus/prometheus:v3.15.0"
+    prometheus_image: str = "quay.io/prometheus/prometheus:v3.16.0"
     """Prometheus image. Tag-pinned; override with a digest for reproducibility."""
-    grafana_image: str = "docker.io/grafana/grafana:13.2.3"
+    grafana_image: str = "docker.io/grafana/grafana:13.3.2"
     """Grafana image. Tag-pinned; override with a digest for reproducibility."""
     prometheus_storage_class: str = ""
     """StorageClass of the Prometheus PVC; empty uses the cluster default."""
     pushgateway_enabled: bool = True
     """Deploy a Prometheus Pushgateway for Spark job metrics. A live view
     only; ``metrics.json`` stays the record."""
-    pushgateway_image: str = "prom/pushgateway:v1.11.4"
+    pushgateway_image: str = "prom/pushgateway:v1.11.5"
     """Pushgateway image."""
     pushgateway_storage: str = "1Gi"
     """Pushgateway persistent volume size."""

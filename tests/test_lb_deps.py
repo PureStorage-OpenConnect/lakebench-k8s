@@ -1,9 +1,9 @@
-"""lb_deps.py: the stdlib resolver, verifier and server of DEP-2.
+"""lb_deps.py: the stdlib resolver, verifier and server of the dependency set.
 
 A fake ``spark-submit`` and a fake ``pip`` stand in for the stock image's
 tools; a local HTTP server stands in for the DuckDB extension repository.
-The real tools on the stock images were exercised by the SD-3 offline run
-(four release-matrix rows) and the SD-1 live spike.
+The real tools on the stock images were exercised by an offline run
+(four release-matrix rows) and a live spike.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ def env(tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def _restore_signal_handlers():
     """``resolve`` installs a SIGTERM handler for the pod's PID 1; run in this
-    process it would outlive the test and take a later test's signal (SD-22's
+    process it would outlive the test and take a later test's signal (the
     lease deferral test got lb_deps.Terminated)."""
     saved = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT)}
     yield
@@ -277,3 +277,31 @@ def test_a_reordered_set_on_the_pvc_fails_verification(env, capsys):
     assert "does not hash" in lb_deps.verify_set(sd.name)
     capsys.readouterr()
     assert env.run("serve", "--port", "0") == lb_deps.EXIT_HASH
+
+
+def test_platform_probe_runs_on_the_duckdb_2_api(tmp_path):
+    """DuckDB 2.0 removed ``fetchone()`` from the object ``duckdb.sql()``
+    returns; only ``execute()`` results keep it. A 1.x-shaped probe made a
+    2.0.1 resolve fail with "could not read PRAGMA platform"."""
+    import subprocess
+    import sys
+
+    (tmp_path / "duckdb.py").write_text(
+        "class _Relation:\n"
+        "    pass  # 2.0: no fetchone\n"
+        "class _Cursor:\n"
+        "    def fetchone(self):\n"
+        "        return ('linux_amd64',)\n"
+        "def sql(query):\n"
+        "    return _Relation()\n"
+        "def execute(query):\n"
+        "    return _Cursor()\n"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", lb_deps._PLATFORM_PROBE, str(tmp_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == "linux_amd64"

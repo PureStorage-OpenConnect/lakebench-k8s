@@ -1,6 +1,6 @@
 # Operations
 
-Running Lakebench on a shared cluster: one-time setup, what each command owns, parallel deployments and cleanup.
+Guide: running Lakebench on a shared cluster: one-time setup, what each command owns, parallel deployments and cleanup.
 
 - First run on a new cluster: [Getting Started](getting-started.md).
 - Deploy and destroy steps in order: [Deployment](deployment.md).
@@ -71,7 +71,7 @@ held: [Several deployments on one cluster](#several-deployments-on-one-cluster).
 - `deploy` refuses with an error naming the fix rather than creating it, because parallel deploys racing to create it could remove it under an in-flight run.
 - Install it with `lakebench admin install --component scratch-storage-class lakebench.yaml`.
 
-**Spark Operator.** The Kubeflow Spark Operator v2.x (2.5.1 is the current
+**Spark Operator.** The Kubeflow Spark Operator v2.x (2.6.0 is the current
 default) must be installed cluster-wide before any `lakebench deploy`.
 
 - `deploy` adds its own namespace to the operator's `spark.jobNamespaces`

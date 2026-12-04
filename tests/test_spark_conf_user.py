@@ -23,7 +23,11 @@ from lakebench.modules.pipeline_engines.spark.conf_keys import (
     SPARK_CONF_DEFAULTS,
     USER_OVERRIDABLE_SPARK_KEYS,
 )
-from lakebench.modules.pipeline_engines.spark.job import JobType, SparkJobManager
+from lakebench.modules.pipeline_engines.spark.job import (
+    REFERENCE_SET_JOB_TYPES,
+    JobType,
+    SparkJobManager,
+)
 from tests.conftest import make_config
 
 
@@ -335,7 +339,7 @@ def _written_keys(catalog_name: str = "lakehouse") -> set[str]:
             spark={"conf": dict.fromkeys(SPARK_CONF_DEFAULTS, _SENTINEL)},
         )
         for jt in JobType:
-            if jt is JobType.SCORE_FINANCIAL_REFERENCE and schema != "financial":
+            if jt in REFERENCE_SET_JOB_TYPES and schema != "financial":
                 continue  # needs the AML set's reference wheels
             conf = _conf(cfg, jt)
             overwritten = [k for k in SPARK_CONF_DEFAULTS if conf.get(k) != _SENTINEL]

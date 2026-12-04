@@ -79,6 +79,20 @@ def test_funnel_names_a_difference_it_cannot_explain():
     assert "scoring rule alerts differ from TM's by +10; the record does not say why" in text
 
 
+def test_off_target_shows_the_alerts_behind_the_percentage():
+    record = load_record("1320bd")
+    fs = record["financial_scoring"]
+    fs["nonplanted_alerts_by_rule"] = {"W5_sanctions_match": 123}
+    html = _render_dict(record)
+    text = _plain(html)
+    assert f"{fs['fp_rate_by_rule']['W5_sanctions_match'] * 100:.1f}% (123)" in text
+    assert f"Off-target alerts: {fs['fp_alerts']:,} | Overall off-target rate" in text
+    assert mismatches(record, html) == []
+    # A record from before the per-rule count was stored shows the percentage alone.
+    del fs["nonplanted_alerts_by_rule"]
+    assert "% (123)" not in _plain(_render_dict(record))
+
+
 def test_reason_code_table():
     record = load_record("1320bd")
     record["financial_scoring"]["recall_by_code"] = {
@@ -349,3 +363,161 @@ def test_rescreen_only_instances_left_out_are_counted_on_the_page():
     }
     text = _plain(_render_dict(record))
     assert "3 rescreen-only instances left out" in text
+
+
+# ---------------------------------------------------------------------------
+# The Loop section
+# ---------------------------------------------------------------------------
+
+
+def _loop_record(iterations: int = 3) -> dict:
+    """The 1320bd batch record turned into a loop run of *iterations*, each
+    iteration's record built by the real builders."""
+    import types
+
+    from lakebench.metrics import loop_record as LR
+
+    def job(job_type, seconds, cpu):
+        return types.SimpleNamespace(
+            job_type=job_type,
+            success=True,
+            elapsed_seconds=seconds,
+            error_message=None,
+            cpu_seconds_requested=cpu,
+            executor_count=2,
+            input_size_gb=0.0,
+            output_size_gb=0.0,
+        )
+
+    record = load_record("1320bd")
+    gold = next(j for j in record["jobs"] if j["job_type"] == "gold-finalize")
+    record["pipeline_benchmark"]["pipeline_mode"] = "loop"
+    record["cycles"] = []
+    summary_inputs = []
+    for k in range(1, iterations + 1):
+        periods = [
+            {
+                "k": i,
+                "min_ts": "2021-01-03T00:00:00",
+                "max_ts": f"{2022 + (14 + i) // 12}-{(14 + i) % 12 + 1:02d}-10T00:00:00",
+            }
+            for i in range(1, k + 1)
+        ]
+        rec = LR.build_iteration(
+            k,
+            [
+                job("bronze-verify", 10.0 * k, 100.0),
+                job("silver-build", 40.0 * k, 800.0),
+                job("gold-finalize", 90.0, 2000.0),
+                job("loop-tag", 7.0, 50.0),
+            ],
+            [
+                {
+                    "event": "tag",
+                    "k": k,
+                    "table": "silver.transactions",
+                    "total_records": 2_000_000 * k,
+                }
+            ],
+            {
+                "periods": periods,
+                "investigators": {
+                    "sessions_requested": 8,
+                    "sessions_run": 8,
+                    "status": "pass",
+                    "latency": {"IQ1": {"p50_s": 1.5 * k, "p95_s": 3.0, "n": 8, "failed": 0}},
+                },
+                "maintenance": {"maintenance_s": 20.0 * k},
+                "storage": {
+                    "tables": [
+                        {"table": "silver.transactions", "layer": "silver", "metadata_bytes": 1e6}
+                    ],
+                    "layers": {"silver": {"physical_bytes": 2**31, "current_bytes": 2**31}},
+                },
+            },
+        )
+        summary_inputs.append(rec)
+        record["cycles"].append(
+            {
+                "cycle_index": k - 1,
+                "jobs": [
+                    {
+                        **gold,
+                        "alerts_by_rule": {
+                            "W2_structuring": 10 * k,
+                            "W5_sanctions_match": k,
+                            **({"ML1_model": 7 * k} if k > 1 else {}),
+                        },
+                    }
+                ],
+                "loop": rec,
+            }
+        )
+    record["loop"] = {
+        "status": "pass",
+        "failed_iteration": None,
+        "summary": LR.loop_summary(summary_inputs),
+    }
+    return record
+
+
+def test_loop_section_shows_the_table_the_stage_bars_and_alert_volume():
+    text = _plain(_render_dict(_loop_record()))
+    assert "Loop iterations" in text
+    # The table is the terminal one: same columns, same values.
+    for column in ("iter", "month", "rows M", "s/Mrow", "biz s", "inv p50", "maint s/GB", "alerts"):
+        assert column in text
+    assert "the month the newest data falls in" in text
+    assert "not built yet" not in text
+    assert "ML is the number of model alerts raised that iteration" in text
+    assert "model is the decision: v<k> for a promotion, = for a kept model" in text
+    assert "2023-05" in text
+    assert "Business seconds per million history rows, by stage" in text
+    # The other curves are the table's columns and the replay tab's charts.
+    for caption in ("Investigator p50 (seconds)", "Metadata bytes per GB of silver"):
+        assert caption not in text
+    for stage in ("bronze-verify", "silver-build", "gold-finalize", "tag"):
+        assert stage in text
+    # Alert volume by rule; a rule with no model alerts shows a dash, never 0.
+    volume = text[text.index("Alerts per iteration by rule") :]
+    assert "W2_structuring 10 20 30" in volume
+    assert "W5_sanctions_match 1 2 3" in volume
+    assert "ML1_model - 14 21" in volume
+    assert "ML -" not in volume
+
+
+def test_a_batch_report_has_no_loop_section():
+    text = _plain(_render_dict(load_record("1320bd")))
+    for absent in ("Loop iterations", "Alerts per iteration by rule"):
+        assert absent not in text
+
+
+def test_a_loop_report_names_the_mode_and_does_not_judge_it_as_batch():
+    record = _loop_record()
+    record["experiment"]["effective_maintenance"]["reasons"] = [
+        "compaction: never reached (the run ended before maintenance)"
+    ]
+    html = _render_dict(record)
+    text = _plain(html)
+    assert "Loop pipeline |" in text
+    assert "Batch pipeline" not in text
+    # A loop run's record judges only the slices it loaded, so the page has
+    # no corpus-marker problem to show for the rest of the corpus.
+    assert "no corpus marker" not in text
+    assert "never reached" not in text
+    assert "batch pre-benchmark" not in text
+    assert "maintenance runs at the close of each iteration" in text
+
+
+def test_loop_stage_colours_are_distinct_and_all_in_the_legend():
+    from lakebench.reports.generator import ReportGenerator
+
+    keys = ReportGenerator._LOOP_STAGE_COLORS
+    colours = {stage: ReportGenerator._STAGE_COLORS[key] for stage, key in keys.items()}
+    stages = ("bronze-verify", "silver-build", "ml-detect", "gold-finalize", "tag", "train")
+    assert set(colours) == set(stages)
+    assert len(set(colours.values())) == len(stages)
+    html = _render_dict(_loop_record())
+    legend = html[html.index("Business seconds per million history rows, by stage") :]
+    for stage, colour in colours.items():
+        assert f'background: {colour};"></span>{stage}</span>' in legend

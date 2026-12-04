@@ -18,7 +18,7 @@ adds `sanctions_match` and `pep_match`: 17 manifest types.
   `scatter_gather`, `synthetic_identity`, `tbml_repeated_invoice`.
   Recall for an unmapped typology is untestable, not zero.
 - `random` is a control: its hit rate is the chance floor
-  ([8.4](scoring.md#84-aml-scoring-reported-a-batch-run-without-a-result-fails)).
+  ([8.4](scoring.md#84-aml-scoring-reported-a-run-without-a-result-fails)).
 - The fidelity gate
   ([8.8](scoring.md#88-band-leakage-report-and-reference-detector)) scores
   the pre-registered behavioural subset: `gather_scatter`, `rapid_layering`,
@@ -65,9 +65,8 @@ that party. `injection_parameters` holds `list_id`, `list_version`,
 
 Recall and precision are computed as for the behavioural rules.
 Transaction-level precision is weighted by payments, so one heavily paid world
-entity whose name sits near a list entry can dominate it (world persons carry
-a middle initial, list entries a full middle name). Read it beside the alert
-count.
+entity whose name sits near a list entry can dominate it. Read it beside the
+alert count.
 
 ## 3.9 Planting shapes and baseline timing
 

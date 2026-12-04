@@ -245,10 +245,10 @@ name: my-lakehouse
 # registries or custom builds.
 images:
   datagen: docker.io/sillidata/lb-datagen:latest
-  spark: apache/spark:4.1.1-python3       # the recipe's default
-  postgres: postgres:17
-  polaris: apache/polaris:1.6.0
-  trino: trinodb/trino:483
+  spark: apache/spark:4.1.4-python3       # the recipe's default
+  postgres: postgres:18
+  polaris: apache/polaris:1.9.0
+  trino: trinodb/trino:484
   pull_policy: Always                 # Always | IfNotPresent | Never
 
 # ---------------------------------------------------------------------------
@@ -294,7 +294,7 @@ platform:
     spark:
       operator:
         namespace: spark-operator
-        version: "2.5.1"
+        version: "2.6.0"
 
       # Each job takes its driver and executor sizing from its built-in job
       # profile. The v1.6 driver and executor blocks are refused (they sized
@@ -363,7 +363,7 @@ architecture:
       catalog_name: lakehouse
 
   pipeline:
-    mode: batch                       # batch | continuous
+    mode: batch                       # batch | continuous | loop (AML only: one pass per month, 3-45 cycles)
 
     # Iterative batch cycles. Runs N batch iterations where cycle 1
     # is full overwrite and cycles 2-N are incremental append/merge. Simulates
@@ -538,12 +538,12 @@ Container images for every deployed component. Override for air-gapped registrie
 | Field | Type | Default | Tier | Description |
 |---|---|---|---|---|
 | `images.datagen` | string | `docker.io/sillidata/lb-datagen:latest` | advanced | Data generator image. Tag-pinned; override with a digest for byte-for-byte reproducibility. In continuous mode it generates until the run window ends: AML as successive 24-month periods of the same bank, Customer360 as successive time slices. |
-| `images.spark` | string | `apache/spark:4.1.3-python3` | advanced | Spark runtime image. Unset: the image of the config's recipe (or of the recipe its components name): `4.1.3-python3` on every recipe; `4.0.2-python3` instead when the config writes a table format version Spark 4.1 cannot run (Delta 4.0.0). |
+| `images.spark` | string | `apache/spark:4.1.4-python3` | advanced | Spark runtime image. Unset: the image of the config's recipe (or of the recipe its components name): `4.1.4-python3` on every recipe; `4.0.2-python3` instead when the config writes a table format version Spark 4.1 cannot run (Delta 4.0.0). |
 | `images.postgres` | string | `postgres:18` | advanced | PostgreSQL image (metadata backend). |
-| `images.polaris` | string | `apache/polaris:1.8.0` | advanced | Apache Polaris REST catalog image. |
-| `images.polaris_admin_tool` | string | `apache/polaris-admin-tool:1.8.0` | advanced | Polaris admin tool image; bootstraps the Polaris metastore on a Polaris recipe. |
+| `images.polaris` | string | `apache/polaris:1.9.0` | advanced | Apache Polaris REST catalog image. |
+| `images.polaris_admin_tool` | string | `apache/polaris-admin-tool:1.9.0` | advanced | Polaris admin tool image; bootstraps the Polaris metastore on a Polaris recipe. |
 | `images.unity` | string | `unitycatalog/unitycatalog:main` | advanced | Unity Catalog server image (Unity catalog only; no recipe uses it). |
-| `images.trino` | string | `trinodb/trino:483` | advanced | Trino query engine image. |
+| `images.trino` | string | `trinodb/trino:484` | advanced | Trino query engine image. |
 | `images.duckdb` | string | `python:3.11-slim` | advanced | Python image the DuckDB query engine pod runs in; DuckDB itself is pinned by `architecture.query_engine.duckdb.version`. |
 | `images.jmx_exporter` | string | `bitnamilegacy/jmx-exporter:1.4.0` | advanced | JMX exporter image for the metrics sidecars, used when observability is enabled. Tag-pinned; override with a digest for byte-for-byte reproducibility. |
 | `images.pull_policy` | one of `Always`, `IfNotPresent`, `Never` | `Always` | advanced | `Always`, `IfNotPresent`, or `Never`. |
@@ -589,7 +589,7 @@ Scratch PVCs for Spark shuffle data. Only needed with Portworx or similar CSI.
 |---|---|---|---|---|
 | `platform.compute.spark.operator.install` | boolean | `false` | advanced | Refused when `true`: deploy never installs the shared operator; a cluster admin runs `lakebench admin install --component spark-operator`. `false` is accepted and does nothing. |
 | `platform.compute.spark.operator.namespace` | string | `spark-operator` | advanced | Namespace for the Spark Operator. |
-| `platform.compute.spark.operator.version` | string | `2.5.1` | advanced | Chart version a fresh `admin install` uses. v2.x required. An installed operator keeps its version. |
+| `platform.compute.spark.operator.version` | string | `2.6.0` | advanced | Chart version a fresh `admin install` uses. v2.x required. An installed operator keeps its version. |
 | `platform.compute.spark.bronze_executors` | integer or null | `null` | advanced | Override the bronze stage's executor count (1 or more; above 28 is kept with a note on API server load): bronze-verify in batch mode, bronze-ingest in continuous mode. Null = auto (from scale in batch, from the offered load in continuous). |
 | `platform.compute.spark.silver_executors` | integer or null | `null` | advanced | Override the silver stage's executor count (1 or more; above 28 is kept with a note on API server load): silver-build in batch mode, silver-stream in continuous mode. Null = auto (from scale in batch, from the offered load in continuous). |
 | `platform.compute.spark.gold_executors` | integer or null | `null` | advanced | Override the gold stage's executor count (1 or more; above 28 is kept with a note on API server load): gold-finalize in batch mode, gold-refresh in continuous mode. Null = auto from scale. |
@@ -617,7 +617,7 @@ Scratch PVCs for Spark shuffle data. Only needed with Portworx or similar CSI.
 | Field | Type | Default | Tier | Description |
 |---|---|---|---|---|
 | `platform.compute.postgres.storage` | string | `10Gi` | advanced | PVC size for PostgreSQL data. |
-| `platform.compute.postgres.storage_class` | string | `""` | advanced | StorageClass for PostgreSQL PVC. Empty = cluster default StorageClass (requires one to exist -- see [Prerequisites](getting-started.md#default-storageclass)). |
+| `platform.compute.postgres.storage_class` | string | `""` | advanced | StorageClass for PostgreSQL PVC. Empty = cluster default StorageClass (requires one to exist -- see [Prerequisites](getting-started.md#before-you-start)). |
 
 ### Platform -- Dependency server
 
@@ -685,7 +685,7 @@ What `lb-deps` is and when it resolves again: see [Dependency server](#dependenc
 | `architecture.query_engine.duckdb.cores` | integer | `2` | advanced | DuckDB CPU cores. |
 | `architecture.query_engine.duckdb.memory` | string | `4g` | advanced | DuckDB pod memory. |
 | `architecture.query_engine.duckdb.catalog_name` | string | `lakehouse` | advanced | Iceberg catalog name for DuckDB. |
-| `architecture.query_engine.duckdb.version` | string | `1.5.6` | advanced | DuckDB version installed at deploy time. Keep it pinned: an unpinned install takes whatever is current, so two runs weeks apart can query with different engines. |
+| `architecture.query_engine.duckdb.version` | string | `2.0.1` | advanced | DuckDB version installed at deploy time. Keep it pinned: an unpinned install takes whatever is current, so two runs weeks apart can query with different engines. |
 
 ### Architecture -- Pipeline
 
@@ -694,8 +694,8 @@ The legacy name `processing` is still accepted with a deprecation warning.
 | Field | Type | Default | Tier | Description |
 |---|---|---|---|---|
 | `architecture.pipeline.pattern` | one of `medallion`, `streaming`, `batch`, `custom` | `medallion` | advanced | **Deprecated; to be removed in a future release.** The stages are chosen by `pipeline.mode`. The only remaining effect is that `streaming` makes the auto-sizer give Spark 60% and datagen 40% of the CPU budget; any value other than `medallion` prints a warning. |
-| `architecture.pipeline.mode` | one of `batch`, `continuous` | `batch` | advanced | Pipeline execution mode: `batch` (sequential medallion jobs) or `continuous` (concurrent jobs over arriving data). `sustained` is accepted as a deprecated alias. The `--continuous` CLI flag overrides this. |
-| `architecture.pipeline.cycles` | integer | `1` | advanced | Batch iterations (1--50). Cycle 1 is full overwrite; cycles 2+ are incremental append/merge. Simulates multi-day lakehouse behavior. Only valid when `mode: batch`. See [Multi-Cycle Batch](#multi-cycle-batch). |
+| `architecture.pipeline.mode` | one of `batch`, `continuous`, `loop` | `batch` | advanced | Pipeline execution mode: `batch` (sequential medallion jobs), `continuous` (concurrent jobs over arriving data) or `loop` (the AML workload as one batch pipeline pass per month of a growing corpus; `cycles` is the number of months). `sustained` is accepted as a deprecated alias of `continuous`. The `--continuous` CLI flag overrides `batch`; a loop config refuses it. |
+| `architecture.pipeline.cycles` | integer | `1` | advanced | Batch iterations (1--50). Cycle 1 is full overwrite; cycles 2+ are incremental append/merge. Simulates multi-day lakehouse behavior. Only valid when `mode: batch` or `mode: loop`; a loop run takes 3 to 45. See [Multi-Cycle Batch](#multi-cycle-batch). |
 | `architecture.pipeline.pre_benchmark_maintenance` | boolean | `true` | advanced | Run table maintenance before the benchmark phase so QpH is measured against maintained tables. Iceberg: `expire_snapshots`, `remove_orphan_files` (never below 24 h 10 min) and compaction of silver and gold. Delta: `VACUUM` on Trino only; Delta `OPTIMIZE` is never run. All statements share one 30-minute budget; the first statement timeout or the deadline stops the rest, and the post-maintenance QpH is then not a measurement. |
 | `architecture.pipeline.continuous.bronze_trigger_interval` | string | `0 seconds` | advanced | Bronze streaming trigger interval. "0 seconds" (the default) starts the next micro-batch as soon as the last one finishes and new files exist; a positive interval holds bronze to that cadence, labelled beside freshness. With a trickle (`max_files_per_trigger`, `--skip-generate`), "0 seconds" becomes 30 seconds, the trickle's cadence, and the run says so. A whole number and seconds, minutes or hours; anything else is refused at load. |
 | `architecture.pipeline.continuous.silver_trigger_interval` | string | `0 seconds` | advanced | Silver streaming trigger interval. "0 seconds" (the default) starts the next micro-batch as soon as the last one finishes and bronze has committed more; a positive interval is labelled beside freshness. A whole number and seconds, minutes or hours. |
@@ -759,6 +759,9 @@ Advanced workload overrides. Most users should leave these at defaults and contr
 | `workload.tm_operations.max_alerts_per_customer` | integer | `50000` | advanced | Alerts replayed per customer; a hub customer's alerts past this are dispositioned over_capacity and counted in the report |
 | `workload.tm_operations.continuous_interval_seconds` | integer | `1800` | advanced | Continuous mode: seconds between operations passes. One pass costs minutes at scale 10, so running it every gold-refresh tick would wreck freshness |
 | `workload.tm_operations.counterparty_scenarios` | list | `["W1_connected_components", "W3_round_tripping", "W4_risk_propagation", "W17_layering_chain"]` | advanced | Scenarios declared to alert on counterparties as well as customers (graph overlays). An alert on a non-customer from any other scenario fails an invariant |
+| `workload.loop.seed` | integer | `7` | advanced | Seed of the loop's hash-based selections and of the model it trains |
+| `workload.loop.model.train_max_rows` | integer | `20000000` | advanced | Most rows a challenger trains on. Training keeps every alert the analysts escalated and samples the rest to fit; the record states the fraction kept when the cap binds |
+| `workload.loop.ml_alerts.share_of_rule_alerts` | number | `0.03` | advanced | Model alerts raised each month, as a share of that month's rule alerts. They go to customers no rule alerted that month, highest score first; 0 scores customers and raises none |
 
 ### Architecture -- Benchmark
 
@@ -810,11 +813,11 @@ Fully-qualified table names (`namespace.table`). The catalog prefix is added at 
 | `observability.grafana_route` | boolean | `true` | advanced | OpenShift only: create a TLS Route to Grafana so it has a URL without a port-forward. Grafana is behind its login; Prometheus and the Pushgateway are never exposed. Ignored on other clusters. Removed with the namespace. |
 | `observability.retention` | string | `7d` | advanced | Prometheus data retention. |
 | `observability.storage` | string | `10Gi` | advanced | Prometheus PVC size. |
-| `observability.prometheus_image` | string | `quay.io/prometheus/prometheus:v3.15.0` | advanced | Prometheus image. Tag-pinned; override with a digest for reproducibility. |
-| `observability.grafana_image` | string | `docker.io/grafana/grafana:13.2.3` | advanced | Grafana image. Tag-pinned; override with a digest for reproducibility. |
+| `observability.prometheus_image` | string | `quay.io/prometheus/prometheus:v3.16.0` | advanced | Prometheus image. Tag-pinned; override with a digest for reproducibility. |
+| `observability.grafana_image` | string | `docker.io/grafana/grafana:13.3.2` | advanced | Grafana image. Tag-pinned; override with a digest for reproducibility. |
 | `observability.prometheus_storage_class` | string | `""` | advanced | StorageClass of the Prometheus PVC; empty uses the cluster default. |
 | `observability.pushgateway_enabled` | boolean | `true` | advanced | Deploy a Prometheus Pushgateway for Spark job metrics. A live view only; ``metrics.json`` stays the record. |
-| `observability.pushgateway_image` | string | `prom/pushgateway:v1.11.4` | advanced | Pushgateway image. |
+| `observability.pushgateway_image` | string | `prom/pushgateway:v1.11.5` | advanced | Pushgateway image. |
 | `observability.pushgateway_storage` | string | `1Gi` | advanced | Pushgateway persistent volume size. |
 | `observability.pushgateway_storage_class` | string | `px-csi-scratch` | advanced | StorageClass of the Pushgateway volume. |
 
@@ -1132,15 +1135,66 @@ The limits on Spark, Iceberg, Delta, Hive and Polaris versions are in
 
 ## Generating a Starter Config
 
-`lakebench init` writes a config with the keys a deployment tunes in it: see
-[Getting Started, step 1](getting-started.md#1-generate-a-configuration-file)
-for what it writes and [CLI Reference](cli-reference.md#init) for the flags.
-The lines a first run needs are live. The keys a deployment usually tunes
-follow in schema order, in sections opened by a banner, commented at their
-defaults, with a short note under each banner (lines starting `##` are
-guidance, lines starting `# ` are keys left at their defaults). Remove the leading `# ` from a
-key, and from the block lines above it, to set it. Every key it leaves out
-keeps its default and is described on this page.
+`lakebench init` writes a config with the keys a deployment tunes in it. The
+flags are in the [CLI Reference](cli-reference.md#init). The lines a first run
+needs are live. The keys a deployment usually tunes follow in schema order,
+in sections opened by a banner and a short note on what the section is for:
+the connection, the images, the stage sizes, the continuous window, datagen,
+the Trino sizing, scratch, observability and the benchmark. Every key it
+leaves out keeps its default and is described on this page.
+
+The file has three kinds of line, told apart by how they start:
+
+- A line with no `#` in front is set for this deployment.
+- A line starting `## ` is prose: a section banner or the description of the
+  key below it.
+- A line starting `# ` is a key left at its default, with its type or range
+  after it where that says something.
+
+This is an excerpt:
+
+```yaml
+## Written by `lakebench init`.
+##
+## Lines that start with '##' are guidance. Lines with no '#' in front are set
+## for this deployment. The keys a deployment usually tunes follow at their
+## defaults, commented out with '# ': remove the '# ' from the key, and from the
+## block lines above it, to set it. Every other key keeps its default; the
+## whole schema is described in docs/configuration.md, and
+## `lakebench config recipes` lists the recipes.
+
+name: my-first-lakehouse
+recipe: polaris-iceberg-spark-trino
+
+## ============================================================================
+## IMAGES
+## ============================================================================
+## Container images. Set these to your registry's copies; tags only, no digests.
+# images:
+#   datagen: "docker.io/sillidata/lb-datagen:latest"
+#   spark: "apache/spark:4.1.4-python3"
+
+# ...
+
+## ---- platform.storage ------------------------------------------------------
+## S3 endpoint, credentials and bucket names, and the scratch volumes
+## Spark and Trino spill to. Bucket names default to <name>-<layer>.
+  storage:
+    s3:
+      endpoint: "http://your-s3-endpoint:80"
+#       region: us-east-1
+```
+
+- To set a key, remove the `# ` from its line and from the block lines above
+  it. A key left at its default is the YAML line with `# ` in front, so
+  nothing else changes.
+- Keys that follow the deployment name, such as the bucket names, are written
+  with the name filled in. Keys the run sizes when they are unset, such as the
+  datagen `parallelism`, `cpu` and `memory`, say so in the section note;
+  leave them commented to keep the automatic sizing.
+- For virtual-hosted bucket addressing (like AWS S3), set
+  `path_style: false`. For MinIO and FlashBlade leave it `true`, the
+  default.
 
 ### Converting an older config
 

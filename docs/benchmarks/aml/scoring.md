@@ -1,10 +1,11 @@
 # AML benchmark: scoring, alert set and reference detector
 
-## 8.4 AML scoring (reported; a batch run without a result fails)
+## 8.4 AML scoring (reported; a run without a result fails)
 
-Recall and false-positive figures never decide the verdict. A batch run fails
-when its scorer counts zero alerts ([5](correctness.md#5-correctness-contract))
-or scoring produced no result.
+Recall and false-positive figures never decide the verdict. A batch or
+continuous run fails when its scorer counts zero alerts
+([5](correctness.md#5-correctness-contract)) or scoring produced no result
+(`financial_scoring.status: not_scored`, failed with its reason).
 
 - The scorer runs as SQL through the Trino query engine; its `recall.json`
   is assembled into `financial_scoring`.
@@ -19,8 +20,10 @@ or scoring produced no result.
   (`holder_entity_id`, `iban`), through which a planted participant's id
   resolves to its silver entity key.
 - The scorecard shows `fp_rate_by_rule` as **Off-target** (by alert id, not
-  payment), `txn_precision_by_rule` as **Txn precision**, and `fp_rate` in its
-  footer as **Overall off-target rate** beside the total alert count. None is
+  payment) with the count `nonplanted_alerts_by_rule` beside it,
+  `txn_precision_by_rule` as **Txn precision**, and in its footer `fp_rate` as
+  **Overall off-target rate** and `fp_alerts` as **Off-target alerts** beside
+  the total alert count. None is
   a production ops-queue false-positive rate
   ([aml-scoring.md](../../aml-scoring.md)).
 
@@ -108,7 +111,9 @@ does not reach the score.
   - the score job failed or was interrupted.
 
   An earlier tick is never scored instead, and the current tables never stand
-  in for a recorded snapshot.
+  in for a recorded snapshot. A not_scored run fails with the reason, except
+  when the run had already failed a gate or ended before scoring: that
+  failure is the one the verdict names.
 - The scored tick's alert-set fingerprint is recorded in
   `experiment.results.alert_set_continuous` as a diagnostic, never a result:
   continuous alerts depend on when ticks ran.

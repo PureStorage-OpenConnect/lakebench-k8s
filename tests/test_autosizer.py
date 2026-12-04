@@ -200,6 +200,30 @@ class TestScratchAutoenable:
         resolve_auto_sizing(cfg)
         assert cfg.platform.storage.scratch.enabled is expected
 
+    @pytest.mark.parametrize(
+        ("scale", "expected"), [(1, False), (50, True)], ids=["small_scale", "scale_50"]
+    )
+    def test_loop_enables_scratch_as_batch_does(self, scale, expected):
+        cfg = LakebenchConfig.model_validate(
+            {
+                "name": "autoscratch",
+                "recipe": "hive-iceberg-spark-trino",
+                "architecture": {"pipeline": {"mode": "loop", "cycles": 3}},
+                "workload": {"schema": "financial", "datagen": {"scale": scale}, "loop": {}},
+                "platform": {
+                    "storage": {
+                        "s3": {
+                            "endpoint": "http://minio:9000",
+                            "access_key": "a",
+                            "secret_key": "b",
+                        }
+                    }
+                },
+            }
+        )
+        resolve_auto_sizing(cfg)
+        assert cfg.platform.storage.scratch.enabled is expected
+
 
 _BIG_CLUSTER = ClusterCapacity(
     total_cpu_millicores=256000,

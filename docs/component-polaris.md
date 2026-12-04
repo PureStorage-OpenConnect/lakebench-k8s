@@ -19,15 +19,16 @@ Reference: Apache Polaris REST catalog: config keys, version limits, sizing and 
 
 | Component | Minimum | Default | Why the minimum |
 |---|---|---|---|
-| Apache Polaris | 1.3.0-incubating | 1.8.0 | 1.1.0 and 1.2.0 attempt STS even when told not to. |
-| Trino | 454 | 483 | 454 added `iceberg.rest-catalog.oauth2.scope`. |
+| Apache Polaris | 1.3.0-incubating | 1.9.0 | 1.1.0 and 1.2.0 attempt STS even when told not to. |
+| Trino | 454 | 484 | 454 added `iceberg.rest-catalog.oauth2.scope`. |
 
-1.6.0, 1.7.0 and 1.8.0 each passed the full AML continuous pipeline on a cluster with Spark and Trino 483. 1.3.0 to 1.5.x are accepted but not tested.
+1.6.0, 1.7.0 and 1.8.0 each passed the full AML continuous pipeline on a cluster with Spark and Trino 483. 1.9.0 passed a 30-minute AML continuous run and a scale-1 AML batch run with Spark 4.1.4 and Trino 484. 1.3.0 to 1.5.x are accepted but not tested.
 
 - **Polaris 1.8 and the schema.** 1.8.0 stopped creating its JDBC schema during `bootstrap`. `deploy` creates `polaris_schema` (`CREATE SCHEMA IF NOT EXISTS`, owned by the `polaris` role) before it bootstraps, which is also safe on 1.6.0 and 1.7.0. A JDBC URL that sets `currentSchema` would point Polaris at a different schema from 1.8 on; Lakebench's URL does not.
+- **Upgrading to 1.9.0.** 1.9.0 refuses a realm whose recorded JDBC schema version is not 6, and it checks table locations more strictly. Polaris has no automated schema migration and `deploy` runs none. A Polaris Postgres first bootstrapped by Polaris 1.8.0 is already at schema 6. One first bootstrapped by Polaris 1.7.0 or earlier (the Lakebench 1.7.0 and 1.7.1 default was 1.6.0) keeps its older version, even after a later move to 1.8.0: redeploy the Polaris stack, or pin `images.polaris` and `images.polaris_admin_tool` to 1.8.0.
 - **Polaris 1.3.0.** The STS attempt is in `TaskFileIOSupplier` ([apache/polaris#379](https://github.com/apache/polaris/issues/379), fixed by [PR #400](https://github.com/apache/polaris/pull/400) in 1.3.0). It fails server-side S3 operations on non-AWS storage.
 - **Tag suffix:** only 1.3.0 carries `-incubating` (`apache/polaris:1.3.0` does not exist). 1.4.0 and later have no suffix.
-- **Trino 454** ([PR #22961](https://github.com/trinodb/trino/pull/22961)). Without `oauth2.scope`, Trino sends `scope=catalog`, which Polaris rejects as `invalid_scope`. The default, 483, also has the native S3 file system that current Trino releases need.
+- **Trino 454** ([PR #22961](https://github.com/trinodb/trino/pull/22961)). Without `oauth2.scope`, Trino sends `scope=catalog`, which Polaris rejects as `invalid_scope`. The default, 484, also has the native S3 file system that current Trino releases need.
 - **STS skip:** the bootstrap creates the catalog with `stsUnavailable: true` and `pathStyleAccess: true`, because FlashBlade and most on-premises stores have no STS. This is the only supported way to skip STS on non-AWS S3.
 - Do not add a server-wide credential-subscoping override. It drops the endpoint and path-style settings, and server-side S3FileIO falls back to `s3.amazonaws.com`.
 

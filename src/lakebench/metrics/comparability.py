@@ -112,13 +112,20 @@ def _cycles(exp: Mapping[str, Any], record: Mapping[str, Any] | None) -> int:
 
 #: config_snapshot.spark.executor_overrides keys a run of each mode applies
 #: (job.EXECUTOR_OVERRIDE_FIELDS; standard library only here).
+_BATCH_OVERRIDE_KEYS = {
+    "bronze-verify": "bronze",
+    "silver-build": "silver",
+    "gold-finalize": "gold",
+}
 _OVERRIDE_KEYS_BY_MODE = {
-    "batch": {"bronze-verify": "bronze", "silver-build": "silver", "gold-finalize": "gold"},
+    "batch": _BATCH_OVERRIDE_KEYS,
     "continuous": {
         "bronze-ingest": "bronze_ingest",
         "silver-stream": "silver_stream",
         "gold-refresh": "gold_refresh",
     },
+    # A loop run applies the batch stage overrides.
+    "loop": dict(_BATCH_OVERRIDE_KEYS),
 }
 
 
@@ -139,8 +146,8 @@ def _executor_overrides(exp: Mapping[str, Any], record: Mapping[str, Any] | None
         # none (a local run, or overrides for the other mode).
         return {}
     # The block's mode is the mode the run used (experiment_inputs' run_mode).
-    mode = "continuous" if exp.get("mode") in ("continuous", "sustained") else "batch"
-    keys = _OVERRIDE_KEYS_BY_MODE[mode]
+    mode = "continuous" if exp.get("mode") in ("continuous", "sustained") else exp.get("mode")
+    keys = _OVERRIDE_KEYS_BY_MODE.get(str(mode), _OVERRIDE_KEYS_BY_MODE["batch"])
     snapshot = (record or {}).get("config_snapshot") or {}
     if snapshot.get("local"):
         # A --local run has no executors: no override applied.

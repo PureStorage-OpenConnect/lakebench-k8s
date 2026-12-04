@@ -369,6 +369,58 @@ class TestSchemaLineage:
 # ---------------------------------------------------------------------------
 
 
+class TestLoopLoadedSlices:
+    """A loop run loads the starting history and one slice per iteration, so
+    only those slices of the corpus's sixty are expected to have markers."""
+
+    def _corpus(self, present, *, mode="loop", iterations=4):
+        from lakebench.metrics.collector import CycleMetrics
+        from tests.conftest import make_config
+
+        arch = {"workload": {"schema": "financial"}, "pipeline": {"mode": mode}}
+        if mode == "loop":
+            arch["workload"]["loop"] = {}
+            arch["pipeline"]["cycles"] = iterations
+        cfg = make_config(architecture=arch)
+        run = _metrics(cfg)
+        run.cycles = [CycleMetrics(cycle_index=i) for i in range(iterations)]
+        markers = [
+            marker(c, 0, total=1, cycles=60, schema="financial", model_version="datagen-v2-rs-0.4")
+            for c in present
+        ]
+        s3 = SimpleNamespace(
+            raw_client=bucket(
+                markers,
+                series(
+                    cycles_total=60,
+                ).copy()
+                | {"schema": "financial"},
+                scope="pacs008/",
+            )
+        )
+        ci.record_corpus_observation(run, cfg, s3)
+        return run.to_dict()["experiment"]["corpus"]
+
+    def test_markers_for_the_loaded_slices_are_a_complete_corpus(self):
+        corpus = self._corpus(range(19))
+        assert "problems" not in corpus
+        assert len(corpus["id_v2"]) == 16
+
+    def test_a_missing_marker_among_the_loaded_slices_is_a_problem(self):
+        corpus = self._corpus([c for c in range(19) if c != 10])
+        assert "cycles [10] have no corpus marker" in corpus["problems"]
+        assert corpus["id_v2"] is None
+
+    def test_a_marker_short_of_the_loaded_slices_is_a_problem(self):
+        corpus = self._corpus(range(18))
+        assert "cycles [18] have no corpus marker" in corpus["problems"]
+
+    def test_the_same_markers_in_a_batch_run_still_miss_the_rest_of_the_corpus(self):
+        corpus = self._corpus(range(19), mode="batch")
+        assert corpus["problems"] == [f"cycles {list(range(19, 60))} have no corpus marker"]
+        assert corpus["id_v2"] is None
+
+
 class TestRecordObservation:
     def test_observation_lands_in_the_inputs_and_the_block(self):
         run = _metrics(_cfg())

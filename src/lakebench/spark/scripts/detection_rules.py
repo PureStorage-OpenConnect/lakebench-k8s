@@ -2283,6 +2283,12 @@ def _normalize_name_expr(col_name: str) -> str:
 #: (sorting removes it), and rejects a different middle name in a typical
 #: three-token name. Not tuned to the planted variants' recall.
 SCREEN_SIMILARITY_MIN = 0.85
+#: Width of a continuous screening case in days. A batch case is one
+#: originator's payments to one beneficiary matching one list entry over the
+#: whole history; a case that grows with every tick would need that history
+#: re-read each tick, so the continuous pass cuts it into windows this long
+#: (tumbling from the epoch), which it can recompute from the window alone.
+SCREEN_CASE_WINDOW_DAYS = 30
 #: Most prior payments a rescreen alert lists as related transactions.
 RESCREEN_MAX_RELATED = 200
 
@@ -2347,6 +2353,23 @@ def _entity_country_frame(silver_entities: DataFrame) -> DataFrame:
     )
 
 
+def _initials_consistent_expr(a: str, b: str) -> str:
+    """True when every single-letter token of one name is the first letter of
+    some token of the other. A middle initial then matches a middle name that
+    starts with it (K matches Kofi) and never one that does not (O against
+    Kofi), which edit distance alone cannot tell apart: an initial against a
+    four-letter middle name is three edits over about twenty characters, a
+    similarity of exactly the cut."""
+
+    def covered(x: str, y: str) -> str:
+        return (
+            f"forall(filter({x}, t -> length(t) = 1), "
+            f"t -> exists({y}, w -> substring(w, 1, 1) = t))"
+        )
+
+    return f"{covered(a, b)} and {covered(b, a)}"
+
+
 def screen_counterparties(names: DataFrame, watchlist: DataFrame) -> DataFrame:
     """Fuzzy-screen distinct counterparties against watchlist entries.
 
@@ -2354,7 +2377,9 @@ def screen_counterparties(names: DataFrame, watchlist: DataFrame) -> DataFrame:
     bronze watchlist rows. A counterparty matches an entry when one of the
     entry's names (primary or alias) has similarity >= SCREEN_SIMILARITY_MIN
     to it and the entry's country, when it has one, is the counterparty's
-    country (the secondary identifier that separates namesakes abroad).
+    country (the secondary identifier that separates namesakes abroad). A
+    single-letter name token must be the first letter of a token on the other
+    side, so a middle initial matches only a middle name it begins.
 
     Returns (rptd_beneficiary_name, bene_country, list_id, list_version,
     version_published_date, listed_date, similarity, match_mode) with the best
@@ -2374,7 +2399,7 @@ def screen_counterparties(names: DataFrame, watchlist: DataFrame) -> DataFrame:
         wl_names.withColumn("wl_tokens", expr(_name_tokens_expr("wl_name")))
         .withColumn("wl_key", expr("array_join(wl_tokens, ' ')"))
         .withColumn("block", explode(expr(_block_keys_expr("wl_tokens"))))
-        .drop("wl_tokens", "wl_name")
+        .drop("wl_name")
         .distinct()
     )
     cp = (
@@ -2385,7 +2410,6 @@ def screen_counterparties(names: DataFrame, watchlist: DataFrame) -> DataFrame:
     )
     cand = (
         cp.withColumn("block", explode(expr(_block_keys_expr("cp_tokens"))))
-        .drop("cp_tokens")
         .join(broadcast(wl_keyed), "block", "inner")
         .drop("block")
         .distinct()
@@ -2398,6 +2422,8 @@ def screen_counterparties(names: DataFrame, watchlist: DataFrame) -> DataFrame:
         .withColumn("similarity", sim.cast("double"))
         .filter(col("similarity") >= lit(SCREEN_SIMILARITY_MIN))
         .filter(col("wl_country").isNull() | (col("wl_country") == col("bene_country")))
+        .filter(expr(_initials_consistent_expr("cp_tokens", "wl_tokens")))
+        .drop("cp_tokens", "wl_tokens")
     )
     best = Window.partitionBy("rptd_beneficiary_name", "bene_country", "list_id").orderBy(
         col("similarity").desc()
@@ -2464,18 +2490,57 @@ def _screen_hits(silver_txns, silver_entities, screen_base, list_type: str, rule
     return customers, hits
 
 
-def _screen_alerts(hits: DataFrame, rule_id: str, alert_type: str, run_id: str, score, priority):
-    """gold.alerts rows for per-transaction screening hits (one alert per
-    transaction, on its best-matching entry)."""
+def screen_case_window_us() -> int:
+    return SCREEN_CASE_WINDOW_DAYS * 86_400 * 1_000_000
+
+
+def _screen_alerts(
+    hits: DataFrame,
+    rule_id: str,
+    alert_type: str,
+    run_id: str,
+    score,
+    priority,
+    case_window_days: int | None = None,
+):
+    """gold.alerts rows for per-transaction screening hits: one alert per
+    case, a case being one originator's payments to one beneficiary that
+    match one list entry, over the whole history or, with
+    ``case_window_days``, within one window of that many days (tumbling from
+    the epoch). Each payment is first assigned its best-matching entry.
+    ``priority`` is a str or a Column over ``max_amount_usd``, the case's
+    largest payment."""
     best = Window.partitionBy("uetr").orderBy(col("similarity").desc(), col("list_id"))
-    h = hits.withColumn("_rn", row_number().over(best)).filter(col("_rn") == 1)
+    h = (
+        hits.withColumn("_rn", row_number().over(best))
+        .filter(col("_rn") == 1)
+        .withColumn("_usd", expr("coalesce(txn_amount_usd, txn_amount)"))
+    )
+    keys = ["entity_id", "beneficiary_id", "list_id"]
+    if case_window_days:
+        width = int(case_window_days) * 86_400 * 1_000_000
+        h = h.withColumn("_win", expr(f"floor(unix_micros(txn_timestamp) / {width})"))
+        keys.append("_win")
+    cases = h.groupBy(*keys).agg(
+        collect_list(struct(col("txn_timestamp"), col("uetr"))).alias("_txns"),
+        max_(col("similarity")).alias("similarity"),
+        min_(col("list_version")).alias("list_version"),
+        min_(col("txn_timestamp")).alias("first_ts"),
+        max_(col("txn_timestamp")).alias("last_ts"),
+        max_(col("_usd")).alias("max_amount_usd"),
+        sum_(col("_usd")).alias("total_amount_usd"),
+        max_(col("rptd_beneficiary_name")).alias("rptd_beneficiary_name"),
+    )
+    cases = cases.withColumn(
+        "match_mode", when(col("similarity") >= lit(1.0), lit("exact")).otherwise(lit("fuzzy"))
+    )
     return _alert_frame(
-        h,
+        cases,
         rule_id=rule_id,
         entity_id=col("entity_id"),
-        related_txn_ids=array(col("uetr")),
+        related_txn_ids=expr("transform(array_sort(_txns), x -> x.uetr)"),
         related_entity_ids=expr("array(cast(beneficiary_id as bigint))"),
-        alert_ts=col("txn_timestamp"),
+        alert_ts=col("first_ts"),
         alert_score=score.cast("double"),
         priority=lit(priority) if isinstance(priority, str) else priority,
         alert_type=lit(alert_type),
@@ -2483,7 +2548,8 @@ def _screen_alerts(hits: DataFrame, rule_id: str, alert_type: str, run_id: str, 
         narrative=expr(
             "concat('Beneficiary ', coalesce(rptd_beneficiary_name, ''), ' matches watchlist "
             "entry ', list_id, ' (', match_mode, ', similarity ', "
-            "cast(round(similarity, 3) as string), ') on transaction ', uetr)"
+            "cast(round(similarity, 3) as string), ') on ', cast(size(_txns) as string), "
+            "' payment(s) from ', cast(first_ts as string), ' to ', cast(last_ts as string))"
         ),
         evidence=map_from_arrays(
             array(
@@ -2492,6 +2558,9 @@ def _screen_alerts(hits: DataFrame, rule_id: str, alert_type: str, run_id: str, 
                 lit("list_version"),
                 lit("match_mode"),
                 lit("similarity"),
+                lit("txn_total"),
+                lit("max_amount_usd"),
+                lit("total_amount_usd"),
             ),
             array(
                 lit(rule_id),
@@ -2499,6 +2568,9 @@ def _screen_alerts(hits: DataFrame, rule_id: str, alert_type: str, run_id: str, 
                 col("list_version").cast("string"),
                 col("match_mode"),
                 expr("cast(round(similarity, 4) as string)"),
+                size(col("_txns")).cast("string"),
+                col("max_amount_usd").cast("string"),
+                col("total_amount_usd").cast("string"),
             ),
         ),
     )
@@ -2510,6 +2582,7 @@ def w5_sanctions_match(
     run_id: str = "unknown",
     screen_base: DataFrame | None = None,
     rescreen: bool = True,
+    case_window_days: int | None = None,
 ) -> DataFrame:
     """Sanctions screen: payments to a party on the corpus sanctions list.
 
@@ -2520,7 +2593,9 @@ def w5_sanctions_match(
     dated list:
 
     - Transaction screen: each payment is screened against the entries
-      listed on or before its date.
+      listed on or before its date; an originator's payments to one
+      beneficiary matching one entry raise one alert, dated at the first,
+      listing them all (``case_window_days`` cuts it into windows).
     - Rescreen: when a list version is published, the counterparty base is
       screened against the entries it adds; payments made to a newly listed
       party before its listing raise one alert per (customer, counterparty,
@@ -2531,7 +2606,9 @@ def w5_sanctions_match(
     matching, the country as the only secondary identifier.
 
     ``rescreen=False`` (continuous) runs the transaction screen only: a
-    rescreen alert reads a counterparty's whole payment history.
+    rescreen alert reads a counterparty's whole payment history. Continuous
+    also passes ``case_window_days``: a case over the whole history would
+    grow with every tick and need that history re-read.
     """
     customers, hits = _screen_hits(silver_txns, silver_entities, screen_base, "sanctions", "W5")
     listed_ts = expr("cast(listed_date as timestamp)")
@@ -2543,6 +2620,7 @@ def w5_sanctions_match(
         run_id,
         lit(0.5) + lit(0.45) * col("similarity"),
         "HIGH",
+        case_window_days,
     )
     if not rescreen:
         return _customers_only(txn_alerts, customers)
@@ -2609,13 +2687,15 @@ def w6_pep_counterparty(
     silver_entities: DataFrame | None = None,
     run_id: str = "unknown",
     screen_base: DataFrame | None = None,
+    case_window_days: int | None = None,
 ) -> DataFrame:
     """PEP screen: payments to a party on the corpus PEP list, by the same
     fuzzy screen as W5 (transaction screen only).
 
     Customer-scoped: the subject is the originator, and only a customer
-    originator alerts. PEP counterparties are not intrinsically suspicious,
-    so priority is MED at PEP_MIN_USD or more and LOW below. The USD amount
+    originator alerts. Payments group into cases as in W5. PEP counterparties
+    are not intrinsically suspicious, so priority is MED when the case's
+    largest payment is PEP_MIN_USD or more and LOW below. The USD amount
     falls back to txn_amount when the FX enrichment is missing.
     """
     customers, hits = _screen_hits(silver_txns, silver_entities, screen_base, "pep", "W6")
@@ -2626,9 +2706,8 @@ def w6_pep_counterparty(
         "pep_counterparty",
         run_id,
         lit(0.3) + lit(0.4) * col("similarity"),
-        when(expr(f"coalesce(txn_amount_usd, txn_amount) >= {PEP_MIN_USD}"), lit("MED")).otherwise(
-            lit("LOW")
-        ),
+        when(col("max_amount_usd") >= lit(PEP_MIN_USD), lit("MED")).otherwise(lit("LOW")),
+        case_window_days,
     )
     return _customers_only(alerts, customers)
 

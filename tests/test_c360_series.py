@@ -1,4 +1,4 @@
-"""The corpus series marker and the multi-cycle corpus rules (CD-18, C36-1).
+"""The corpus series marker and the multi-cycle corpus rules.
 
 One window function (``config.c360_run``), the
 series marker ``<prefix>/_corpus/series.json`` (``deploy.corpus``), and the

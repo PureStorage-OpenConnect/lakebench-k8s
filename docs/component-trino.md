@@ -96,7 +96,7 @@ These values are fixed at deploy and scale with the worker count. Stock Trino's 
 ### Spill
 
 - With `spill_enabled: true`, joins, `ORDER BY`, window functions and plain aggregations can spill. Spilled state is revocable memory and does not count toward `query.max-memory`.
-- An aggregate still `DISTINCT` (or with an `ORDER BY` inside it) in the final plan, and the `MarkDistinct` operator, cannot spill in Trino 483. Their hash tables stay in user memory and hit the limits above.
+- An aggregate still `DISTINCT` (or with an `ORDER BY` inside it) in the final plan, and the `MarkDistinct` operator, cannot spill (checked on Trino 483). Their hash tables stay in user memory and hit the limits above.
 - The optimizer can rewrite a `DISTINCT` aggregate into a spillable `GROUP BY` (the `pre_aggregate` distinct-aggregation strategy, chosen from statistics under the default `automatic`). AML FQ3 (`COUNT(DISTINCT target_entity_id)` with `SUM`s, grouped by entity) can take the non-spillable shape; check with `EXPLAIN`.
 
 ### Query timeouts

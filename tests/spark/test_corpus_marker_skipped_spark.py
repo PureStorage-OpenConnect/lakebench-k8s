@@ -1,6 +1,6 @@
-"""Executed: no bronze reader sees the corpus markers (CD-18).
+"""Executed: no bronze reader sees the corpus markers.
 
-The corpus series marker ``series.json`` (and, from CD-7, the generator's
+The corpus series marker ``series.json`` (and the generator's
 per-node markers) live in ``<datagen prefix>/_corpus/``, beside the part
 files every Customer 360 stage reads. Spark's file index skips a path whose
 name starts with ``_`` (measured on 4.0.1: it also leaves out the files of a

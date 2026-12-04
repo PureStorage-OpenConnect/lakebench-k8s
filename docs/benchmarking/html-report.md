@@ -30,6 +30,8 @@ The delivered `report.html` is written before any look can name the run, so it r
 
 A batch or sustained run of Customer 360 or AML opens on two tabs: **Workload replay** and **Scorecard**. The Scorecard is the page described below. A record with no replay profile or no recorded timeline shows the Scorecard alone.
 
+A loop run (`pipeline.mode: loop`) has its own replay, by iteration, and a Training tab; see [Replay and Training in the report](../benchmarks/aml/loop.md#replay-and-training-in-the-report).
+
 The replay plays the recorded timeline back, with play and pause, 1x/2x/4x speed, restart, a scrubber and a click on any stage:
 
 - **Workload**: the five stages with their recorded row counts (datagen, bronze, silver, gold) and the number of successful benchmark queries.
@@ -116,7 +118,7 @@ A reconciliation checks, and sizes any unexplained difference in:
 Detection table:
 
 - Recall reads "uncalibrated, in-sample" unless a completed registered look names the run. Random-control chance sits beside it.
-- Continuous: recall over covered instances with coverage beside it, and chance and off-target over them too ([AML spec 8.4](../benchmarks/aml/scoring.md#84-aml-scoring-reported-a-batch-run-without-a-result-fails)); otherwise why recall was not scored. Never plain "recall".
+- Continuous: recall over covered instances with coverage beside it, and chance and off-target over them too ([AML spec 8.4](../benchmarks/aml/scoring.md#84-aml-scoring-reported-a-run-without-a-result-fails)); otherwise why recall was not scored. Never plain "recall".
 - Total alerts and off-target rate cover only rules that ran, labelled BOUNDED BY when a rule was skipped on a cap. Funnel totals carry the same label. Counts after the per-customer cap (escalated, alert cases, SARs filed) carry that cap when it held alerts back.
 - A per-reason-code table when recorded; otherwise the producer's status or "reason codes not recorded".
 - Leakage reads "not measured in this run": the AML fidelity gate (`scripts/aml_gate.py`) runs outside `lakebench run`.

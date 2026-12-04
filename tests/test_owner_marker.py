@@ -1,7 +1,7 @@
-"""SAF-10 on tagless backends: the owner marker and the keys it adds (SD-18b).
+"""Owner markers on tagless backends: the marker and the keys it adds.
 
 - ``write_owner_marker``: a conditional PUT where the backend enforces it,
-  proved on a throwaway probe key (never the marker key, d3 N2); a
+  proved on a throwaway probe key (never the marker key); a
   read-back fallback otherwise.
 - Every "is this empty" check, count and size skips ``.lakebench/`` keys,
   and every emptying but destroy's release keeps them.
@@ -63,7 +63,7 @@ class TestWriteOwnerMarker:
             assert _marker(rec) == THEM
 
     def test_probe_never_writes_marker_key(self):
-        """d3 N2: on a backend that ignores IfNoneMatch, a second cluster's marker
+        """On a backend that ignores IfNoneMatch, a second cluster's marker
         landing between our calls survives the probe (it is a throwaway key)."""
         with recording(NS) as rec:
             rec.s3_conditional = "ignored"

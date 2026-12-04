@@ -1,6 +1,6 @@
 # Reading AML results
 
-What recall and precision measure for the AML workload and what they do not. The full specification is [benchmarks/AML.md](benchmarks/AML.md).
+Explanation: what recall and precision measure for the AML workload and what they do not. The full specification is [benchmarks/AML.md](benchmarks/AML.md).
 
 The workload reads pacs.008 wire messages into bronze, builds silver entity, account and counterparty tables, and runs nine detection rules (W1 to W8 and W17) in gold. It then scores the rules' alerts against the typologies the generator planted.
 
@@ -15,10 +15,11 @@ The scorer runs as SQL through the Trino query engine after gold-finalize (batch
 | Recall | `typologies[].recall` | Share of a typology's planted instances that an alert from one of its designated rules touches |
 | Incidental recall | `incidental_recall` | The same, with alerts from any rule. The `random` control typology's incidental recall is the chance floor |
 | Off-target | `fp_rate_by_rule` | Share of a rule's alerts that touch no payment of its target typology, counted by alert |
+| Off-target alerts (beside each rule's off-target rate) | `nonplanted_alerts_by_rule` | How many of a rule's alerts touch no payment of its target typology |
 | Txn precision | `txn_precision_by_rule` | On-target share weighted by payments |
-| Overall off-target rate (footer) | `fp_rate` | One rate over all alerts, shown with the total alert count |
+| Overall off-target rate and off-target alerts (footer) | `fp_rate`, `fp_alerts` | One rate and one count over all alerts, shown with the total alert count |
 
-None of these is a production false-positive rate (next section). Each key is defined in [AML spec 8.4](benchmarks/aml/scoring.md#84-aml-scoring-reported-a-batch-run-without-a-result-fails).
+None of these is a production false-positive rate (next section). Each key is defined in [AML spec 8.4](benchmarks/aml/scoring.md#84-aml-scoring-reported-a-run-without-a-result-fails).
 
 The rules, their target typologies and what each detects are in [AML spec 4.2](benchmarks/aml/rules.md#42-detection-rules). The planted typologies, including the sanctions and PEP screening track, are in [sections 3.6 and 3.8](benchmarks/aml/typologies.md#36-typologies). A typology no rule targets has untestable recall, not zero.
 
@@ -59,7 +60,7 @@ What protects the held-out corpora:
 - [AML spec 4.2](benchmarks/aml/rules.md#42-detection-rules): reason codes and the rule list.
 - [AML spec 7.4](benchmarks/aml/execution-rules.md#74-lakebench-imposed-caps): per-alert evidence caps.
 - [AML spec 4.4](benchmarks/aml/pipeline.md#44-out-of-run-aml-commands): the `reference-score` command.
-- [AML spec 8.4](benchmarks/aml/scoring.md#84-aml-scoring-reported-a-batch-run-without-a-result-fails): continuous recall over covered instances.
+- [AML spec 8.4](benchmarks/aml/scoring.md#84-aml-scoring-reported-a-run-without-a-result-fails): continuous recall over covered instances.
 - [AML spec 8.5](benchmarks/aml/tm-operations.md#85-tm-operations): the TM operations layer.
 - [AML spec 8.6](benchmarks/aml/gold-timing.md#86-gold-finalize-timing): gold-finalize timing.
 - [AML spec 8.7](benchmarks/aml/scoring.md#87-alert-set): the alert set and comparability.

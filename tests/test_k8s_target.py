@@ -1,4 +1,4 @@
-"""SAF-7 behaviour: one pinned cluster context per process (CC-7).
+"""One pinned cluster context per process.
 
 Every test writes a real kubeconfig with two contexts, A and B, on
 different (unreachable) API servers, and records the server each Kubernetes

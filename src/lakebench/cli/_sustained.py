@@ -2832,6 +2832,7 @@ def _settle_financial_scoring(cfg, collector, pipeline_success: bool, abort) -> 
     error) reads not_scored, and a run that failed a check after it was
     scored (the query engine pods) does not keep its score."""
     from lakebench.cli._aml_post import not_scored
+    from lakebench.metrics.verdict import NOT_SCORED_ENDED_EARLY, NOT_SCORED_RUN_FAILED
 
     run = collector.current_run
     if run is None or cfg.architecture.workload.schema_type.value != "financial":
@@ -2840,10 +2841,10 @@ def _settle_financial_scoring(cfg, collector, pipeline_success: bool, abort) -> 
     if fs is None:
         why = (abort or {}).get("reason") if abort else None
         run.financial_scoring = not_scored(
-            f"the run ended before scoring ({why})" if why else "the run ended before scoring"
+            f"{NOT_SCORED_ENDED_EARLY} ({why})" if why else NOT_SCORED_ENDED_EARLY
         )
     elif not pipeline_success and fs.get("status") == "scored":
-        run.financial_scoring = not_scored("the run failed its gates")
+        run.financial_scoring = not_scored(NOT_SCORED_RUN_FAILED)
 
 
 def record_gold_tick_records(run_id, collector, *, kept_log):
@@ -2966,9 +2967,25 @@ def _measure_bucket_sizes(cfg, collector) -> int | None:
         s3_cfg = cfg.platform.storage.s3
         s3_client = s3_client_from_config(s3_cfg)
         print_info("Measuring actual S3 bucket sizes...")
-        return collector.record_actual_sizes(
+        started = time.monotonic()
+        total = collector.record_actual_sizes(
             s3_client, s3_cfg.buckets.bronze, s3_cfg.buckets.silver, s3_cfg.buckets.gold
         )
+        run = collector.current_run
+        if run is not None:
+            sizes = (
+                (layer, getattr(run, f"{layer}_size_gb", None))
+                for layer in ("bronze", "silver", "gold")
+            )
+            console.print(
+                "  "
+                + ", ".join(
+                    f"{layer} {gb:,.2f} GB" if gb is not None else f"{layer} not measured"
+                    for layer, gb in sizes
+                )
+                + f" (listed in {time.monotonic() - started:.0f}s)"
+            )
+        return total
     except Exception as e:  # noqa: BLE001
         console.print(f"  [yellow]Could not measure S3 sizes: {e}[/yellow]")
         return None
@@ -4235,8 +4252,9 @@ def _run_sustained(
             job_manager, [n for _, n in submitted], opened_identity
         )
 
-        # Datagen's output size is the bronze bucket size the window-close
-        # listing records (_measure_bucket_sizes); bronze is not listed twice.
+        # Datagen's output size is the bronze bucket size the listing after
+        # the streams stop records (_measure_bucket_sizes); bronze is not
+        # listed twice.
         # S3 metadata gives no row count; _datagen_output_rows stays 0 so
         # ingest_ratio and pipeline_saturated read as unmeasured (None).
 
@@ -4281,29 +4299,35 @@ def _run_sustained(
                     f"lakebench-{job_name}",
                     tail_lines=None,
                 )
+                kind = "lines"
                 if _driver_log_capturer is not None:
                     # The kept copy runs from the driver's start; the pod log
-                    # alone loses its front to kubelet rotation.
-                    from lakebench.cli._driver_log_capture import merge_logs
-
-                    logs = merge_logs(_driver_log_capturer.text(f"lakebench-{job_name}"), logs)
+                    # alone loses its front to kubelet rotation. Only its
+                    # harness lines are kept: every parser below reads those,
+                    # and over a long window the whole log outgrows memory.
+                    logs = _driver_log_capturer.merged_harness_text(f"lakebench-{job_name}", logs)
+                    kind = "harness lines"
                 driver_logs[job_name] = logs
                 # Diagnostic: report log capture status
                 if logs is None:
                     print_warning(f"{job_name}: no driver logs (pod not found)")
                 elif len(logs) == 0:
-                    print_warning(f"{job_name}: driver logs empty (0 bytes)")
+                    print_warning(f"{job_name}: driver logs empty (0 {kind})")
                 else:
                     lines = logs.strip().split("\n")
                     console.print(
-                        f"  {job_name}: captured {len(logs):,} bytes ({len(lines)} lines)"
+                        f"  {job_name}: captured {len(logs):,} bytes ({len(lines)} {kind})"
                     )
                     # Show first line to verify format
                     first = lines[0][:80] + "..." if len(lines[0]) > 80 else lines[0]
                     console.print(f"    first: {first}")
             except Exception as e:
                 driver_logs[job_name] = None
-                print_warning(f"{job_name}: log capture failed: {e}")
+                # The gate then finds nothing in this stream's log; the
+                # verdict also says the log was not read.
+                _unread = f"{job_name}: driver log could not be read: {e!r}"
+                print_error(_unread)
+                _record_failure(collector, _unread)
 
         # What each stream did inside the window, and the continuous gate:
         # data arriving during the window, several silver commits and gold
@@ -4465,10 +4489,6 @@ def _run_sustained(
             },
         )
 
-        # Bucket sizes and object counts as of the window close.
-        _total_s3_objects = _measure_bucket_sizes(cfg, collector)
-        _sizes_listed = True
-
         # Record the gold-refresh tick trail kept over the window: the
         # covered scorer and the AML gate read it after the streams stop.
         _scored_tick: dict | None = None
@@ -4480,7 +4500,7 @@ def _run_sustained(
                 run_id,
                 collector,
                 kept_log=(
-                    (lambda: _driver_log_capturer.text("lakebench-gold-refresh"))
+                    (lambda: _driver_log_capturer.harness_text("lakebench-gold-refresh"))
                     if _driver_log_capturer is not None
                     else None
                 ),
@@ -4514,6 +4534,11 @@ def _run_sustained(
             _driver_log_capturer = None
         for _job_type, job_name in submitted:
             _interrupt.finished("SparkApplication", f"lakebench-{job_name}")
+
+        # Bucket sizes and object counts once the streams have stopped, so
+        # nothing writes while a large bucket is listed.
+        _total_s3_objects = _measure_bucket_sizes(cfg, collector)
+        _sizes_listed = True
         _stage = "gates"
 
         _journal_safe(
@@ -4725,7 +4750,9 @@ def _run_sustained(
 
         # Recall over what the last completed tick inside the window saw,
         # with the streams stopped and every gate decided, so a run that
-        # failed one reads not_scored. Best effort: never fails the run.
+        # failed one reads not_scored. A run that had passed so far and
+        # reads not_scored fails here, with the reason the verdict's
+        # aml_rules gate gives, as a batch run does.
         if is_financial:
             from lakebench.cli._aml_post import continuous_scoring
 
@@ -4743,7 +4770,15 @@ def _run_sustained(
                 run_failed=not pipeline_success,
             )
             if _fs.get("status") == "not_scored":
-                print_warning(f"Financial scoring: not scored ({_fs.get('reason')})")
+                if pipeline_success:
+                    problem = "AML scoring did not produce a result: " + str(
+                        _fs.get("reason") or "no reason recorded"
+                    )
+                    print_error(problem)
+                    _record_failure(collector, problem)
+                    pipeline_success = False
+                else:
+                    print_warning(f"Financial scoring: not scored ({_fs.get('reason')})")
             if collector.current_run is not None:
                 collector.current_run.financial_scoring = _fs
             # Time-travel reads of the snapshots the ticks recorded: after

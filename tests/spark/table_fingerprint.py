@@ -1,7 +1,7 @@
 """An order-independent fingerprint of a table's rows, for parity tests.
 
 Not collected by pytest. Shared by the multi-cycle equivalence scenario
-(C36-2) and the gold batch/stream parity scenario (V16-7). It wraps the
+ and the gold batch/stream parity scenario. It wraps the
 product's ``common.frame_fingerprint`` (row count, the exact sum of one
 xxhash64 per row, and the column types) over every column but the ones
 named, so two tables with the same rows in any order and file layout match,

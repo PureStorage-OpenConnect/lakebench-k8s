@@ -1,4 +1,4 @@
-"""Customer 360 gold, batch against continuous (V16-7 gate), in a fresh JVM.
+"""Customer 360 gold, batch against continuous in a fresh JVM.
 
 Not collected by pytest (no ``test_`` prefix).
 ``test_c360_gold_batch_stream_parity`` runs it with ``spark_subprocess``.

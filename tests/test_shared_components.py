@@ -192,7 +192,7 @@ def test_fresh_spark_operator_install_is_leased_and_uses_helm_install():
         rec.assert_clean()
     argv = next(c.argv for c in rec.calls if c.api == "helm" and c.verb == "install")
     assert "--reuse-values" not in argv
-    assert argv[argv.index("--version") + 1] == "2.5.1"
+    assert argv[argv.index("--version") + 1] == "2.6.0"
     assert not any(a.startswith("spark.jobNamespaces") for a in argv)
 
 

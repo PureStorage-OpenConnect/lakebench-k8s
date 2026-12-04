@@ -20,6 +20,7 @@ Other verdict rules:
 
 - A `run --stage` run is judged on its stage's layer, on the rules for gold-finalize, and on the scale ratio for bronze-verify.
 - Record not PASSED though every printed check passed: `run` prints `Verdict: <reason>`, exits 1.
+- A loop run is judged per iteration and compares only with loop runs: [AML spec 4.6](../benchmarks/aml/loop.md#46-loop-mode).
 - `report` takes the stricter of the stored verdict and one recomputed from the record, so an older record can read failed now.
 
 ## Continuous gate

@@ -1,4 +1,4 @@
-"""The interrupt record, its verdict, and the cleanup's rules (V16-5).
+"""The interrupt record, its verdict, and the cleanup's rules.
 
 Unit tier under tests/test_run_interrupt.py, which drives the whole run:
 - the verdict of an interrupted run is INTERRUPTED or FAILED, never PASSED;

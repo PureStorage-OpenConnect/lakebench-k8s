@@ -1,5 +1,5 @@
 """Executed: aml_features.manifest_stamp_groups reads the generator's
-robustness stamp from a MAP column (lane T2 review). Skipped without pyspark."""
+robustness stamp from a MAP column. Skipped without pyspark."""
 
 from __future__ import annotations
 

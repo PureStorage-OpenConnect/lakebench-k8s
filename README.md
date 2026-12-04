@@ -58,28 +58,15 @@ lakebench init --endpoint http://your-s3-endpoint:80    # writes lakebench.yaml
 export LAKEBENCH_S3_ACCESS_KEY=...
 export LAKEBENCH_S3_SECRET_KEY=...
 lakebench admin install --component all lakebench.yaml  # once per cluster
-lakebench plan lakebench.yaml                           # what the run needs (read-only)
 lakebench run lakebench.yaml --generate --yes           # deploy, generate, run workload
 lakebench report lakebench.yaml                         # print results
-lakebench destroy lakebench.yaml                        # remove what this deployment created
+lakebench destroy lakebench.yaml --yes                  # remove what this deployment created
 ```
 
-- `init` writes a minimal configuration. `--recipe <name>` selects the
-  architecture; `--workload financial` selects the AML
-  workload. `lakebench config recipes` lists the 11 supported recipes.
-- `admin install` places shared cluster components (Spark Operator,
-  Stackable operators for Hive recipes, scratch StorageClass). Run once
-  per cluster.
-- `plan` checks whether the cluster has room for the workload. It changes
-  nothing.
-- `--generate` fills the bronze bucket with synthetic data. Without it,
-  `run` refuses (exit 4).
-- `--yes` lets `run` deploy the namespace and components. Without it, run
-  `lakebench deploy` first.
-- `destroy` removes only what this deployment created. It asks for
-  confirmation unless `--yes` is passed.
-
-The full walkthrough is [Getting Started](https://github.com/PureStorage-OpenConnect/lakebench-k8s/blob/main/docs/getting-started.md).
+`--recipe <name>` selects the architecture and `--workload financial` selects
+the AML workload; `lakebench config recipes` lists the 11 recipes with their
+support state. [Getting Started](https://github.com/PureStorage-OpenConnect/lakebench-k8s/blob/main/docs/getting-started.md) walks through
+each step, with what it does and how to recover when one fails.
 
 ## Results
 
@@ -94,43 +81,26 @@ semantics match.
 
 ## Prerequisites
 
-Lakebench does not provision the Kubernetes cluster or the storage.
-
-**Host tooling:**
-
-- `kubectl` and `helm` on PATH.
-
-**Kubernetes:**
-
-- Kubernetes 1.26+.
-- Permission to create a namespace.
-
-**Storage:**
-
-- S3-compatible object storage with an endpoint URL, access key and secret
-  key. Validated on FlashBlade and Garage; expected to work on AWS S3,
-  MinIO and other S3-compatible stores. `lakebench config storage` checks
-  yours.
-
-**Cluster capacity:**
-
-- Room for the workload. Scale 1 batch needs about 41 cores and 544 GB;
-  requirements grow with scale and differ by workload and mode.
-  `lakebench plan` checks the cluster and [Sizing](https://github.com/PureStorage-OpenConnect/lakebench-k8s/blob/main/docs/sizing.md) lists
-  every combination.
-
-[Prerequisites](https://github.com/PureStorage-OpenConnect/lakebench-k8s/blob/main/docs/prerequisites.md) lists every check and its fix.
+Lakebench does not provision the Kubernetes cluster or the storage. You need
+`kubectl` and `helm` on PATH, Kubernetes 1.26+ with permission to create a
+namespace, S3-compatible object storage with an endpoint URL, access key and
+secret key, and cluster capacity for the workload. `lakebench plan` checks
+the cluster, [Sizing](https://github.com/PureStorage-OpenConnect/lakebench-k8s/blob/main/docs/sizing.md) lists the minimum cluster per
+workload, mode and scale, and [Prerequisites](https://github.com/PureStorage-OpenConnect/lakebench-k8s/blob/main/docs/prerequisites.md) lists
+every check and its fix. Tested platforms and storage:
+[Compatibility Matrix](https://github.com/PureStorage-OpenConnect/lakebench-k8s/blob/main/docs/compatibility-matrix.md#platform-requirements).
 
 ## Documentation
 
 - [Getting Started](https://github.com/PureStorage-OpenConnect/lakebench-k8s/blob/main/docs/getting-started.md): install, first run, teardown
 - [Documentation index](https://github.com/PureStorage-OpenConnect/lakebench-k8s/blob/main/docs/README.md): full navigation
+- [Troubleshooting](https://github.com/PureStorage-OpenConnect/lakebench-k8s/blob/main/docs/troubleshooting.md): errors and fixes, by symptom
 - [Configuration](https://github.com/PureStorage-OpenConnect/lakebench-k8s/blob/main/docs/configuration.md): every YAML field
 - [CLI Reference](https://github.com/PureStorage-OpenConnect/lakebench-k8s/blob/main/docs/cli-reference.md): every command and flag
-- [Workloads](https://github.com/PureStorage-OpenConnect/lakebench-k8s/blob/main/docs/README.md#workloads): Customer 360 and AML
-- [Recipes](https://github.com/PureStorage-OpenConnect/lakebench-k8s/blob/main/docs/recipes.md): supported architectural compositions
-- [Results & Comparison](https://github.com/PureStorage-OpenConnect/lakebench-k8s/blob/main/docs/README.md#results--comparison): measurements
-  and interpretation
+- Workloads: [Customer 360](https://github.com/PureStorage-OpenConnect/lakebench-k8s/blob/main/docs/benchmarks/c360-overview.md) and
+  [AML](https://github.com/PureStorage-OpenConnect/lakebench-k8s/blob/main/docs/benchmarks/aml-overview.md)
+- [Recipes](https://github.com/PureStorage-OpenConnect/lakebench-k8s/blob/main/docs/recipes.md): the architectural compositions
+- [Benchmarking](https://github.com/PureStorage-OpenConnect/lakebench-k8s/blob/main/docs/benchmarking.md): what is measured and how to read it
 
 ## License
 

@@ -1,4 +1,4 @@
-"""``generate --registered-corpus`` and the local corpus ledger (SAF-5).
+"""``generate --registered-corpus`` and the local corpus ledger.
 
 A protected corpus is generated only with the flag; the flag refuses a config
 that names none; the ``attempted`` entry is on disk before the first cluster

@@ -294,7 +294,7 @@ def test_incremental_alerts_equal_a_full_recompute_every_tick(
     for tick, upto in enumerate(plan, start=1):
         txns = _frame(spark, batches, upto)
         ents = _entities(spark, tick, late_from)
-        cut, position = g.tick_position(txns, seen)
+        cut, position, _newest = g.tick_position(txns, seen)
         assert (cut == FULL) == (seen is None)
         assert position == _position(batches, upto), (tick, position)
         if tick in (4, len(plan)):

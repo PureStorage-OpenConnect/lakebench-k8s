@@ -1,4 +1,4 @@
-"""UX D2 (SD-20): Spark Thrift loads the same Iceberg runtime as the jobs.
+"""Spark Thrift loads the same Iceberg runtime as the jobs.
 
 The Thrift package list (now the dependency set) read `_ICEBERG_RUNTIME_SUFFIX`
 directly, which maps Spark 4.1 to the 4.0 runtime whatever the Iceberg

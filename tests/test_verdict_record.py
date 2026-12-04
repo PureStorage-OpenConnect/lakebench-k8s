@@ -142,7 +142,7 @@ def test_only_the_listed_stored_passes_flip() -> None:
 @pytest.mark.parametrize(
     ("check_id", "gating"),
     [
-        # a check outside GATING_CHECKS is a qualifier (CD-14), never a FAIL
+        # a check outside GATING_CHECKS is a qualifier, never a FAIL
         # or a badge warning: the carry is the qualifier the report renders
         ("interaction_mix", False),
         ("silver_to_gold_days", True),
@@ -173,6 +173,53 @@ def test_w1_vertex_cap_skip_passes() -> None:
     rec = sr.load_record(AML_BATCH)
     _job(rec, "gold-finalize")["rules_skipped"]["W1_connected_components"] = "vertex-cap"
     assert V.verdict_from_record(rec).status == "PASSED"
+
+
+@pytest.mark.parametrize(
+    ("skip", "passes"), [("vertex-cap", True), ("giant-component", True), ("timeout", False)]
+)
+def test_a_loop_run_is_judged_on_rule_skips_as_a_batch_run_is(skip, passes) -> None:
+    rec = sr.load_record(AML_BATCH)
+    rec["pipeline_benchmark"]["pipeline_mode"] = "loop"
+    _job(rec, "gold-finalize")["rules_skipped"]["W1_connected_components"] = skip
+    v = V.verdict_from_record(rec)
+    assert (v.gates["aml_rules"] == "PASS") is passes
+    assert v.qualifiers["pipeline_mode"] == "loop"
+    assert V.EXPECTED_SKIPS[("financial", "loop")] == V.EXPECTED_SKIPS[("financial", "batch")]
+
+
+def _with_model_alerts(rec: dict, mode: str, count: int | None) -> dict:
+    """*rec* as a *mode* run whose gold-finalize also raised *count* ML1_model
+    alerts (none when None)."""
+    rec["pipeline_benchmark"]["pipeline_mode"] = mode
+    if count is not None:
+        _job(rec, "gold-finalize")["alerts_by_rule"]["ML1_model"] = count
+    return rec
+
+
+@pytest.mark.parametrize("count", [None, 0, 12])
+def test_a_loop_run_passes_with_or_without_model_alerts(count) -> None:
+    """The model's alerts are allowed in a loop run and never required: an
+    iteration with none (no model yet, no new month) is not a missing rule."""
+    rec = _with_model_alerts(sr.load_record(AML_BATCH), "loop", count)
+    v = V.verdict_from_record(rec)
+    assert v.gates["aml_rules"] == "PASS", v.reasons
+    assert not any("ML1_model" in r for r in v.reasons)
+
+
+def test_model_alerts_are_outside_the_expected_rules_of_a_batch_run() -> None:
+    rec = _with_model_alerts(sr.load_record(AML_BATCH), "batch", 12)
+    v = V.verdict_from_record(rec)
+    assert v.gates["aml_rules"] == "FAIL"
+    assert any("rules outside the expected set ran: ML1_model" in r for r in v.reasons)
+
+
+def test_a_loop_run_still_fails_a_missing_expected_rule_beside_model_alerts() -> None:
+    rec = _with_model_alerts(sr.load_record(AML_BATCH), "loop", 12)
+    del _job(rec, "gold-finalize")["alerts_by_rule"]["W6_pep_counterparty"]
+    v = V.verdict_from_record(rec)
+    assert v.gates["aml_rules"] == "FAIL"
+    assert any("expected rules did not run: W6_pep_counterparty" in r for r in v.reasons)
 
 
 def test_expected_rule_missing_fails() -> None:
@@ -263,10 +310,9 @@ def test_continuous_rule_skipped_on_the_scored_tick_fails() -> None:
     v = V.verdict_from_record(rec)
     assert v.status == "FAILED" and v.gates["aml_rules"] == "FAIL"
 
-    # Not scored: the last completed and committed tick's logged status
-    # stands in (live, Polaris AML s1: W4 failed on the scored tick and the
-    # run passed unscored).
-    rec["financial_scoring"] = {"status": "not_scored"}
+    # No covered rule status: the last completed and committed tick's logged
+    # status stands in (live, Polaris AML s1: W4 failed on that tick).
+    del rec["financial_scoring"]
     logged = {s["rule_id"]: "ran" for s in status if s["reason"] != "mode-excluded"}
     rec.setdefault("continuous", {})["ticks"] = [
         {"cycle": 7, "completed_at": "t", "committed_alerts": 1, "rule_status": logged}
@@ -278,14 +324,14 @@ def test_continuous_rule_skipped_on_the_scored_tick_fails() -> None:
 
 
 def test_unscored_rules_gate_skips_later_uncommitted_ticks() -> None:
-    """Unscored, the rules gate reads the last tick that both completed and
-    committed: a later cycle missing either field is not the scored tick, so
-    its rule status cannot fail the run."""
+    """With no covered rule status, the rules gate reads the last tick that
+    both completed and committed: a later cycle missing either field is not
+    the scored tick, so its rule status cannot fail the run."""
     from lakebench.benchmark.aml_queries import RULE_TARGETS
     from lakebench.config.support import AML_CONTINUOUS_SKIPPED_RULES
 
     rec = sr.load_record(AML_CONT)
-    rec["financial_scoring"] = {"status": "not_scored"}
+    rec.pop("financial_scoring", None)
     ran = {r: "ran" for r in RULE_TARGETS if r not in AML_CONTINUOUS_SKIPPED_RULES}
     errored = dict.fromkeys(ran, "error")
     rec.setdefault("continuous", {})["ticks"] = [
@@ -299,6 +345,63 @@ def test_unscored_rules_gate_skips_later_uncommitted_ticks() -> None:
     ]
     v = V.verdict_from_record(rec)
     assert v.status == "PASSED" and v.gates["aml_rules"] == "PASS", v.reasons
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "no tick records in the gold-refresh log",
+        "no completed and committed tick record in the gold-refresh log",
+        "silver.silver_batch_versions snapshot unknown at the last completed tick",
+        "the score query did not complete: Query exceeded distributed memory limit",
+        "detection_status has rules still pending",
+        None,
+    ],
+)
+def test_continuous_scoring_that_produced_nothing_fails(reason) -> None:
+    """A continuous AML run whose covered score did not come back has
+    unchecked answers, as a batch run does: the verdict fails it and names
+    the reason. Before, only batch did, so these read PASSED."""
+    rec = sr.load_record(AML_CONT)
+    assert V.verdict_from_record(rec).status == "PASSED"
+    rec["financial_scoring"] = {"mode": "covered", "status": "not_scored", "reason": reason}
+    v = V.verdict_from_record(rec)
+    assert v.status == "FAILED" and v.gates["aml_rules"] == "FAIL"
+    why = reason or "no reason recorded"
+    assert f"AML scoring did not produce a result: {why}" in v.reasons
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        V.NOT_SCORED_RUN_FAILED,
+        V.NOT_SCORED_ENDED_EARLY,
+        f"{V.NOT_SCORED_ENDED_EARLY} (namespace deleted)",
+    ],
+)
+def test_continuous_not_scored_after_a_failure_adds_no_reason(reason) -> None:
+    """Scoring that did not run because the run had already failed or ended
+    is that failure's consequence: aml_rules names no second reason for it,
+    and the run's own failure decides the verdict."""
+    rec = sr.load_record(AML_CONT)
+    rec["financial_scoring"] = {"mode": "covered", "status": "not_scored", "reason": reason}
+    v = V.verdict_from_record(rec)
+    assert v.gates["aml_rules"] == "PASS"
+    assert not any("AML scoring did not produce a result" in r for r in v.reasons)
+    rec["success"] = False
+    rec["failure_reasons"] = ["silver committed 1 time(s) after the first bronze arrival"]
+    v = V.verdict_from_record(rec)
+    assert v.status == "FAILED"
+    assert not any("AML scoring did not produce a result" in r for r in v.reasons)
+
+
+def test_continuous_record_without_scoring_is_not_judged_on_it() -> None:
+    """A record from before continuous scoring has no financial_scoring:
+    nothing says its answers went unchecked, so it is not failed for it."""
+    rec = sr.load_record(AML_CONT)
+    rec.pop("financial_scoring", None)
+    v = V.verdict_from_record(rec)
+    assert v.status == "PASSED" and v.gates["aml_rules"] == "PASS"
 
 
 def test_continuous_rule_with_no_alerts_is_not_a_fail() -> None:
@@ -532,7 +635,7 @@ def test_save_gate_fails_closed_when_the_record_cannot_be_judged(monkeypatch) ->
 
 
 # ---------------------------------------------------------------------------
-# Through the real run(): the QA-9 harness, one layer emptied after parsing
+# Through the real run(): the run harness, one layer emptied after parsing
 # ---------------------------------------------------------------------------
 
 

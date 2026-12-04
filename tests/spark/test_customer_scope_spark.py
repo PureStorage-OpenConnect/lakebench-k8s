@@ -1,5 +1,5 @@
-"""Executed: which entities each detection rule can alert on (GOALS P10
-stage 0). The reporting FI monitors its own customers, so a customer-only
+"""Executed: which entities each detection rule can alert on.
+The reporting FI monitors its own customers, so a customer-only
 scenario (W2, W5, W6, W7, W8) alerts only on an entity that silver.entities
 marks is_customer; non-customers appear as related parties. The graph
 scenarios (W1, W3, W4, W17) are declared to alert on counterparties too, and

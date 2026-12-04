@@ -49,11 +49,11 @@ recipe: polaris-iceberg-spark-trino
 # See docs/datagen-custom-images.md for building your own datagen image.
 # images:
 #   datagen: docker.io/sillidata/lb-datagen:1.7.1    # the default is :latest; pin a tag (or add @sha256:... for byte-for-byte reproducibility) to fix the generator
-#   spark: apache/spark:4.0.2-python3
-#   postgres: postgres:17
-#   trino: trinodb/trino:483
-#   polaris: apache/polaris:1.6.0                      # 1.3.0+ has the FlashBlade STS fix; 1.6.0 is current
-#   polaris_admin_tool: apache/polaris-admin-tool:1.6.0
+#   spark: apache/spark:4.1.4-python3
+#   postgres: postgres:18
+#   trino: trinodb/trino:484
+#   polaris: apache/polaris:1.9.0                      # 1.3.0+ has the FlashBlade STS fix; 1.9.0 is current
+#   polaris_admin_tool: apache/polaris-admin-tool:1.9.0
 #   duckdb: python:3.11-slim
 #   jmx_exporter: bitnamilegacy/jmx-exporter:1.4.0
 #   pull_policy: Always                                # Always | IfNotPresent | Never
@@ -120,7 +120,7 @@ platform:
   #                                  # runs `lakebench admin install --component
   #                                  # spark-operator` once per cluster.
   #       namespace: spark-operator
-  #       version: "2.5.1"           # Chart a fresh admin install uses
+  #       version: "2.6.0"           # Chart a fresh admin install uses
   #
   #     ## Per-executor sizing (cores, memory, overhead, scratch PVC) is fixed
   #     ## in the job profiles, proven at 1 TB+ scale.

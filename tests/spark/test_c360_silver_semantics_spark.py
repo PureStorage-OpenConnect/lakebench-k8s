@@ -1,5 +1,5 @@
 """Executed: c360 bronze-verify fails on unusable bronze, recency is anchored
-to the data clock, and calendar fields are derived in UTC (E3, E4b, E4c).
+to the data clock, and calendar fields are derived in UTC.
 """
 
 from __future__ import annotations

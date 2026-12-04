@@ -72,6 +72,9 @@ UNITS = frozenset(
         "rows",
         # Pace: seconds per million rows.
         "s/M rows",
+        # A cost per GiB of silver's current data (the loop's curves).
+        "s/GiB",
+        "bytes/GiB",
         "GiB/s",
         "GiB",
         "MB",
@@ -92,11 +95,15 @@ UNITS = frozenset(
 
 BATCH = "batch"
 CONTINUOUS = "sustained"
-_BATCH = frozenset({BATCH})
+#: A loop run is a sequence of batch pipeline passes, so every batch metric
+#: reads the same in it.
+LOOP = "loop"
+_BATCH = frozenset({BATCH, LOOP})
 _CONT = frozenset({CONTINUOUS})
-_BOTH = frozenset({BATCH, CONTINUOUS})
+_BOTH = frozenset({BATCH, CONTINUOUS, LOOP})
 _ALL_WL = frozenset({"customer360", "financial"})
 _AML = frozenset({"financial"})
+_LOOP = frozenset({LOOP})
 
 #: Caps on batch pipeline times, throughput and compute: executor counts
 #: (cap, budget, a binding override), auto-sizing, and AML rule and TM caps (a skipped rule makes gold faster).
@@ -911,6 +918,61 @@ _ENTRIES: tuple[MetricMeta, ...] = (
         description="False when there was no pre-maintenance probe time (scale >= 50): the probes agreed with each other, which a slow plateau also does",
     ),
     MetricMeta(
+        "loop_business_seconds_per_mrow",
+        "s/M rows",
+        "lower",
+        "performance",
+        _LOOP,
+        _AML,
+        (),
+        source="derived",
+        description="Loop runs: seconds the iteration's business Spark stages took per million rows of silver history at its tag, datagen and the measurement stages left out; the run's value is the last iteration's. A flat line means cost grows in proportion to history, a rising one means the platform is slowing per unit of work. loop_business_seconds is its absolute companion",
+    ),
+    MetricMeta(
+        "loop_business_seconds",
+        "s",
+        "lower",
+        "performance",
+        _LOOP,
+        _AML,
+        (),
+        source="derived",
+        description="Loop runs: seconds the iteration's business Spark stages took, datagen and the measurement stages left out; the run's value is the last iteration's. The pipeline rebuilds silver each month, so this grows with history even when loop_business_seconds_per_mrow is flat",
+    ),
+    MetricMeta(
+        "loop_investigator_p50_seconds",
+        "s",
+        "lower",
+        "performance",
+        _LOOP,
+        _AML,
+        (),
+        source="derived",
+        description="Loop runs: the largest per-query median over the investigator sessions of the iteration (IQ1 to IQ4), the query an analyst waits on longest; absolute, expected to move with data; the run's value is the last iteration's",
+    ),
+    MetricMeta(
+        "loop_maintenance_seconds_per_gb",
+        "s/GiB",
+        "lower",
+        "performance",
+        _LOOP,
+        _AML,
+        (),
+        source="derived",
+        description="Loop runs: seconds the iteration's table maintenance took per GiB of silver current data; the run's value is the last iteration's",
+    ),
+    MetricMeta(
+        "loop_metadata_bytes_per_gb",
+        "bytes/GiB",
+        "lower",
+        "performance",
+        _LOOP,
+        _AML,
+        (),
+        source="derived",
+        description="Loop runs: bytes under every table's metadata prefix (bronze, silver and gold) per GiB of silver current data, at the end of the iteration; the run's value is the last iteration's",
+    ),
+    MetricMeta(
         "storage_multiple_total",
         "ratio",
         "lower",
@@ -1057,10 +1119,10 @@ METRICS: dict[str, tuple[MetricMeta, ...]] = dict(_BY_ID)
 
 
 def canonical_mode(mode: str | None) -> str | None:
-    """``batch``, ``sustained`` (also spelled ``continuous``) or None.
-    Raises ValueError on anything else, so a typo cannot pick the batch
+    """``batch``, ``sustained`` (also spelled ``continuous``), ``loop`` or
+    None. Raises ValueError on anything else, so a typo cannot pick the batch
     entry silently."""
-    if mode is None or mode == BATCH:
+    if mode is None or mode in (BATCH, LOOP):
         return mode
     if mode in ("continuous", CONTINUOUS):
         return CONTINUOUS

@@ -1,6 +1,6 @@
-"""Ctrl-C and SIGTERM seal ``lakebench run`` INTERRUPTED and stop its jobs (V16-5).
+"""Ctrl-C and SIGTERM seal ``lakebench run`` INTERRUPTED and stop its jobs.
 
-Each scenario drives the real ``run`` through the QA-9 harness
+Each scenario drives the real ``run`` through the run harness
 (tests/harness/run_harness.py) and interrupts it the way an operator would:
 a real SIGINT or SIGTERM sent to this process while a stage runs, inside the
 cluster lease, or at a window second of a continuous run. Asserted from the

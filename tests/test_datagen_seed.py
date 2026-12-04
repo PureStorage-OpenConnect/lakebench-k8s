@@ -1,5 +1,5 @@
 """The cluster datagen seed comes from config and a spent AML seed is refused
-(AML-GOALS section 9 #38/#39: the seed used to be hard-coded to the spent 42)."""
+(the seed used to be hard-coded to the spent 42)."""
 
 from __future__ import annotations
 

@@ -6,6 +6,8 @@ The table is for `hive-iceberg-spark-trino`. It comes from the same sizing model
 
 A continuous row is the cluster that carries the scale's offered load balanced (see [Running Pipelines](running-pipelines.md)). A smaller cluster runs with fewer executors and a "cannot balance" warning naming the stage, and the run reports it as not balanced. Use the figure, or lower the scale.
 
+A loop run (`pipeline.mode: loop`) has no row of its own: the preflight, `config show` and `config recommend` size it as batch. It reads the same 60-month corpus as a batch run, its model training and scoring apps take `gold-finalize`'s size, and its tag and cleanup apps run a driver and two 2-core executors at any scale. Use the AML batch row.
+
 <!-- BEGIN GENERATED: sizing-detail -->
 <!-- Generated from the code by `python3.11 scripts/gen_sizing_tables.py`; do not edit by hand. -->
 

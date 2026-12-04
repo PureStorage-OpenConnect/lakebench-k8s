@@ -1,16 +1,16 @@
 """``gold_refresh_financial`` reports the newest ingest_ts over the SEALED
-rows detection saw, not over the whole pinned snapshot.
+rows detection saw, not over the whole pinned snapshot, and finds it from
+the rows each tick reads anyway instead of scanning silver.
 
 ingest_ts is the bronze file-landing time carried into silver; a later
 micro-batch can carry an older ingest_ts than an earlier one, and the
 in-flight unsealed batch can carry a NEWER ingest_ts than every sealed row.
 The freshness metric must name a row detection processed, so it is the true
-max over the sealed set, whatever the unsealed tail carries. The probe
-computes that value from the snapshot's file-metadata max and the small
-unsealed tail without a full scan of the sealed set, and this test pins that
-the value is identical to a direct max over the sealed frame in both the
-common case (newest row sealed) and the case the cheap path cannot answer
-(newest row in the unsealed tail).
+max over the sealed set, whatever the unsealed tail carries. Each tick's
+``tick_position`` read returns the max over the batches new to that tick,
+and ``TickState.saw_ingest`` carries the max across ticks; this test pins
+that the carried value equals a direct max over the sealed frame at every
+tick, and that a later tick's own value covers only its new batches.
 
 The same child checks the sealed-batch semi-join itself: ``_pin_silver``
 hides the unsealed batch's ghost rows on the pinned-snapshot path and on the
@@ -39,20 +39,21 @@ def out(spark_subprocess, spark_jars):
     return json.loads(res.stdout.strip().splitlines()[-1])
 
 
-def test_newest_sealed_ingest_ignores_unsealed_tail(out):
-    # Case A: the newest ingest_ts is in a sealed batch, so the sealed max is
-    # the snapshot max; the probe returns it, and _pin_silver reports it.
-    assert out["a_newest"] == out["a_sealed_direct"], out
-    assert out["a_newest"] == out["a_snapshot_max"], out
-    assert out["a_pin_newest"] == out["a_newest"], out
-    # Case B: the unsealed in-flight batch carries a strictly newer ingest_ts
-    # than any sealed row. The probe must still report the sealed max, never
-    # the snapshot/unsealed max, or freshness names a row detection did not
-    # process. This is the path the cheap bounds cannot answer, so it also
-    # proves the exact fallback is taken.
-    assert out["b_newest"] == out["b_sealed_direct"], out
-    assert out["b_newest"] < out["b_snapshot_max"], out
-    assert out["b_pin_newest"] == out["b_newest"], out
+def test_newest_sealed_ingest_is_carried_across_ticks(out):
+    # Tick 1 reads every sealed row: the newest is batch 1's.
+    assert out["t1_carried"] == out["t1_sealed_direct"] == out["b1"], out
+    # Tick 2: the unsealed batch 2 is newer than any sealed row and is not
+    # read, so nothing is new and the sealed max is kept.
+    assert out["t2_new"] is None, out
+    assert out["t2_carried"] == out["t2_sealed_direct"] == out["b1"], out
+    assert out["t2_carried"] < out["t2_snapshot_max"], out
+    # Tick 3: batch 2 is sealed now, with batch 3 landing older than it.
+    assert out["t3_new"] == out["b2"], out
+    assert out["t3_carried"] == out["t3_sealed_direct"] == out["b2"], out
+    # Tick 4 reads only batch 4, which landed before every other batch; the
+    # carried max does not move back.
+    assert out["t4_new"] == out["b4"], out
+    assert out["t4_carried"] == out["t4_sealed_direct"] == out["b2"], out
 
 
 def test_pin_silver_and_fallback_hide_ghost_rows(out):
@@ -72,7 +73,8 @@ CREATE TABLE lh.silver.transactions (
     txn_id           STRING NOT NULL,
     _stream_id       STRING,
     _batch_id        BIGINT,
-    ingest_ts        TIMESTAMP
+    ingest_ts        TIMESTAMP,
+    txn_timestamp    TIMESTAMP
 ) USING iceberg
 """
 
@@ -118,10 +120,16 @@ def _run(jars):
         spark.sql(_TXNS_DDL)
         spark.sql(_VERSIONS_DDL)
 
-        schema = "txn_id STRING, _stream_id STRING, _batch_id BIGINT, ingest_ts TIMESTAMP"
+        schema = (
+            "txn_id STRING, _stream_id STRING, _batch_id BIGINT, ingest_ts TIMESTAMP,"
+            " txn_timestamp TIMESTAMP"
+        )
 
         def _write(stream_id, batch_id, ingest):
-            rows = [(f"T{stream_id}-{batch_id}-{i}", stream_id, batch_id, ingest) for i in range(3)]
+            rows = [
+                (f"T{stream_id}-{batch_id}-{i}", stream_id, batch_id, ingest, ingest)
+                for i in range(3)
+            ]
             spark.createDataFrame(rows, schema).writeTo("lh.silver.transactions").append()
 
         def _seal(stream_id, batch_id):
@@ -130,50 +138,48 @@ def _run(jars):
                 f"VALUES ('{stream_id}', {batch_id}, current_timestamp())"
             )
 
-        # Batch 0 sealed (older landing). Batch 1 sealed but lands LATER than
-        # batch 0 and later than the unsealed batch 2: a later batch carrying
-        # a newer ingest_ts, and it is the newest sealed row.
-        b0 = datetime(2024, 6, 1, 0, 0, 0)
-        b1 = datetime(2024, 6, 1, 9, 0, 0)  # newest sealed
-        _write("S1", 0, b0)
-        _seal("S1", 0)
-        # Case A: only batch 0 and batch 1 exist, both sealed, no unsealed
-        # tail yet -> newest sealed is batch 1.
-        _write("S1", 1, b1)
-        _seal("S1", 1)
-
         from pyspark.sql.functions import max as _max
         from pyspark.sql.functions import unix_micros as _um
 
         def _direct(df):
             return df.agg(_um(_max("ingest_ts")).alias("t")).collect()[0]["t"] / 1e6
 
-        def _pinned():
-            sid = gr._current_snapshot(spark, "lh.silver.transactions")
-            return gr.read_at_snapshot(spark, "lh.silver.transactions", sid)
+        def _s(ts):
+            return (ts - datetime(1970, 1, 1)).total_seconds()
 
-        txns_a, _sid, _vu, _rows, a_pin_newest, _tt = gr._pin_silver(spark)
-        pinned_a = _pinned()
-        # The probe under test, called directly so the fix's own helper is
-        # exercised (and its absence fails this child).
-        a_newest = gr._newest_sealed_ingest_epoch_s(spark, pinned_a, txns_a)
-        a_sealed_direct = _direct(txns_a)
-        a_snapshot_max = _direct(pinned_a)
+        state = gr.TickState(0.0)
+        seen = None
 
-        # Case B: add the unsealed in-flight batch 2, whose ingest_ts (b2) is
-        # newer than batch 0 but older than the newest sealed (b1). Make b2
-        # the snapshot-wide newest by bumping it past b1 so snapshot_max comes
-        # from an UNSEALED row and the cheap path must not use it.
-        b2_newest = datetime(2024, 6, 1, 12, 0, 0)
-        _write("S1", 2, b2_newest)  # NOT sealed
+        def _tick():
+            nonlocal seen
+            txns, *_ = gr._pin_silver(spark)
+            _cut, seen, new_us = gr.tick_position(txns, seen)
+            return txns, new_us, state.saw_ingest(new_us)
 
-        txns_b, _sidb, versions_used, _rowsb, b_pin_newest, _ttb = gr._pin_silver(spark)
-        pinned_b = _pinned()
-        b_newest = gr._newest_sealed_ingest_epoch_s(spark, pinned_b, txns_b)
-        b_sealed_direct = _direct(txns_b)
-        b_snapshot_max = _direct(pinned_b)
+        b0 = datetime(2024, 6, 1, 0, 0, 0)
+        b1 = datetime(2024, 6, 1, 9, 0, 0)
+        b2 = datetime(2024, 6, 1, 12, 0, 0)
+        b3 = datetime(2024, 6, 1, 3, 0, 0)
+        b4 = datetime(2024, 5, 31, 0, 0, 0)
+
+        # Tick 1: batches 0 and 1 sealed; batch 1 landed later.
+        _write("S1", 0, b0)
+        _seal("S1", 0)
+        _write("S1", 1, b1)
+        _seal("S1", 1)
+        txns, _new, t1_carried = _tick()
+        t1_sealed_direct = _direct(txns)
+
+        # Tick 2: batch 2 is in flight (written, not sealed) and newer than
+        # every sealed row.
+        _write("S1", 2, b2)
+        txns, t2_new, t2_carried = _tick()
+        t2_sealed_direct = _direct(txns)
+        sid = gr._current_snapshot(spark, "lh.silver.transactions")
+        t2_snapshot_max = _direct(gr.read_at_snapshot(spark, "lh.silver.transactions", sid))
         raw_row_count = spark.table("lh.silver.transactions").count()
-        pinned_row_count = txns_b.count()
+        pinned_row_count = txns.count()
+        _txns, _sid, versions_used, *_ = gr._pin_silver(spark)
         vsid = gr._current_snapshot(spark, "lh.silver.silver_batch_versions")
 
         # Force the fallback path: _current_snapshot returns None.
@@ -185,15 +191,35 @@ def _run(jars):
         finally:
             gr._current_snapshot = real_current_snapshot
 
+        # Tick 3: batch 2 sealed, batch 3 sealed with an older landing.
+        _seal("S1", 2)
+        _write("S1", 3, b3)
+        _seal("S1", 3)
+        txns, t3_new, t3_carried = _tick()
+        t3_sealed_direct = _direct(txns)
+
+        # Tick 4: batch 4 landed before every other batch.
+        _write("S1", 4, b4)
+        _seal("S1", 4)
+        txns, t4_new, t4_carried = _tick()
+        t4_sealed_direct = _direct(txns)
+
         out = {
-            "a_newest": a_newest,
-            "a_pin_newest": a_pin_newest,
-            "a_sealed_direct": a_sealed_direct,
-            "a_snapshot_max": a_snapshot_max,
-            "b_newest": b_newest,
-            "b_sealed_direct": b_sealed_direct,
-            "b_snapshot_max": b_snapshot_max,
-            "b_pin_newest": b_pin_newest,
+            "b1": _s(b1),
+            "b2": _s(b2),
+            "b4": _s(b4),
+            "t1_carried": t1_carried,
+            "t1_sealed_direct": t1_sealed_direct,
+            "t2_new": t2_new,
+            "t2_carried": t2_carried,
+            "t2_sealed_direct": t2_sealed_direct,
+            "t2_snapshot_max": t2_snapshot_max,
+            "t3_new": t3_new / 1e6,
+            "t3_carried": t3_carried,
+            "t3_sealed_direct": t3_sealed_direct,
+            "t4_new": t4_new / 1e6,
+            "t4_carried": t4_carried,
+            "t4_sealed_direct": t4_sealed_direct,
             "raw_row_count": int(raw_row_count),
             "pinned_row_count": int(pinned_row_count),
             "fallback_row_count": int(fallback_row_count),

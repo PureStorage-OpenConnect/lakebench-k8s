@@ -1,4 +1,4 @@
-"""DEP-4: the anyuid SCC grant goes through the Kubernetes API.
+"""The anyuid SCC grant goes through the Kubernetes API.
 
 ``ensure_scc_rolebinding`` asks a LocalSubjectAccessReview whether the
 ServiceAccount may already use the SCC, otherwise makes the call ``oc adm

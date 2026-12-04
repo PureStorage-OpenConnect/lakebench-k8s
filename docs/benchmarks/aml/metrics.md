@@ -1,6 +1,6 @@
 # AML benchmark: metrics
 
-See also: continuous metrics in [8.2](continuous-metrics.md#82-continuous); scoring in [8.4](scoring.md#84-aml-scoring-reported-a-batch-run-without-a-result-fails); TM operations in [8.5](tm-operations.md#85-tm-operations).
+See also: loop mode in [4.6](loop.md#46-loop-mode); continuous metrics in [8.2](continuous-metrics.md#82-continuous); scoring in [8.4](scoring.md#84-aml-scoring-reported-a-run-without-a-result-fails); TM operations in [8.5](tm-operations.md#85-tm-operations).
 
 ## 8. Metrics
 
@@ -15,6 +15,7 @@ in one line. Direction `none`: a delta has no better side. In `metrics.json`:
 | `financial_scoring` (top level) | AML scoring |
 | `tm_operations` (top level) | TM operations |
 | `storage_multiple` (top level) | the storage multiple |
+| `loop` (top level, loop runs) and `cycles[k].loop` | the loop run's status, summary and cleanup, and each iteration's stages, curves and business figures ([4.6](loop.md#46-loop-mode)) |
 
 ## 8.1 Batch
 

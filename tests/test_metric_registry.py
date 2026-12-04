@@ -268,3 +268,18 @@ def test_every_emitted_key_registered():
                     missing.append(f"{key} ({run_id} rebuilt)")
     assert stored_keys
     assert missing == []
+
+
+@pytest.mark.parametrize(
+    ("mode", "resolved"),
+    [("batch", "batch"), ("continuous", "sustained"), ("sustained", "sustained"), ("loop", "loop")],
+)
+def test_canonical_mode_names_every_pipeline_mode(mode, resolved):
+    assert reg.canonical_mode(mode) == resolved
+
+
+def test_a_loop_record_reads_the_batch_entries():
+    """Until loop has metrics of its own, every key a loop run emits is read
+    as the batch run's."""
+    for key in ("total_core_hours", "silver_seconds", "composite_qph"):
+        assert reg.lookup(key, "loop") == reg.lookup(key, "batch")

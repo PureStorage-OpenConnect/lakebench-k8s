@@ -1,10 +1,29 @@
 # Troubleshooting
 
-Causes and fixes for Lakebench failures, by symptom, on OpenShift and vanilla
+Guide: causes and fixes for Lakebench failures, by symptom, on OpenShift and vanilla
 Kubernetes. Most entries end with the code that implements the behaviour.
 Design background: [Internals](development.md#why-it-is-built-this-way).
 
 ---
+
+## A step of a first run fails
+
+The steps of [Getting Started](getting-started.md).
+
+- **Deploy fails partway.** Re-run it. `deploy` is idempotent: components
+  that already exist are skipped.
+- **Generate fails or times out.** The generator cannot resume and the
+  failed run left partial data in bronze. Re-run with
+  `lakebench generate lakebench.yaml --regenerate`, which clears the datagen
+  prefix first (without it `generate` exits 3), and raise the timeout with
+  `--timeout 14400` if needed.
+- **A pipeline stage fails.** Re-run that stage:
+  `lakebench run lakebench.yaml --stage silver-build`.
+- **The benchmark fails but the pipeline succeeded.** Trino may not be
+  healthy. Check with `lakebench status`, then re-run the benchmark alone:
+  `lakebench benchmark lakebench.yaml`.
+- **Start over.** `lakebench destroy lakebench.yaml --yes`, then
+  `lakebench deploy lakebench.yaml`.
 
 ## Config and versions
 
@@ -367,7 +386,7 @@ Code: `src/lakebench/cli/_interrupt.py:CLEANUP_DEADLINE_S`.
 - The Spark Operator runs spark-submit inside its controller pod.
   spark-submit resolves `spark.jars.packages` into `/tmp/.ivy2`.
 - The controller's root filesystem is read-only, so `/tmp` is the chart's
-  `tmp` emptyDir, which chart 2.5.1 caps at 1Gi.
+  `tmp` emptyDir, which charts 2.5.1 and 2.6.0 cap at 1Gi.
 - One Spark line's Iceberg or Delta runtime, hadoop-aws and AWS SDK bundle
   come to about 1.2 GB.
 - The kubelet evicts the controller (`Usage of EmptyDir volume "tmp"
@@ -428,7 +447,7 @@ scripts are not found at the expected path inside the container.
 Spark Operator v2.x line, and puts its volumes in the driver and executor
 pod templates (see [Internals](development.md#spark-operator) for why).
 
-**Fix:** use Kubeflow Spark Operator v2.x (2.5.1 is the default), installed
+**Fix:** use Kubeflow Spark Operator v2.x (2.6.0 is the default), installed
 with `lakebench admin install --component spark-operator`.
 
 ```bash
@@ -611,8 +630,8 @@ If you pinned an older one, update both images:
 
 ```yaml
 images:
-  polaris: "apache/polaris:1.8.0"
-  polaris_admin_tool: "apache/polaris-admin-tool:1.8.0"
+  polaris: "apache/polaris:1.9.0"
+  polaris_admin_tool: "apache/polaris-admin-tool:1.9.0"
 ```
 
 The STS skip is per catalog: the bootstrap Job creates the catalog with
@@ -635,7 +654,7 @@ with `manifest unknown`.
 Apache incubator at 1.4.0, so 1.4.0 and later (the default 1.8.0 among them)
 have no `-incubating` suffix, and 1.3.0 exists only with it.
 
-**Fix:** pin `apache/polaris:1.3.0-incubating`, or use the default 1.8.0.
+**Fix:** pin `apache/polaris:1.3.0-incubating`, or use the default 1.9.0.
 
 Code: `src/lakebench/config/schema.py:ImagesConfig`.
 
@@ -653,12 +672,12 @@ older than 454 or its catalog lacks the `oauth2.scope` property.
 in the Trino catalog when the catalog is Polaris. If you configure Trino by
 hand, add the property. It exists from Trino 454
 ([trinodb/trino#22961](https://github.com/trinodb/trino/pull/22961)).
-Lakebench's default Trino (483) has it, so this happens only when you
+Lakebench's default Trino (484) has it, so this happens only when you
 override the image. Keep it at 454 or later:
 
 ```yaml
 images:
-  trino: trinodb/trino:483    # Must be 454+
+  trino: trinodb/trino:484    # Must be 454+
 ```
 
 Other version constraints are in [Trino](component-trino.md).

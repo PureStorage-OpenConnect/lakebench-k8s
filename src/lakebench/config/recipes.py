@@ -23,7 +23,7 @@ from typing import Any
 # User-specified values always take precedence over recipe defaults.
 
 #: Images every recipe sets. Each recipe gets its own copy.
-_IMAGES = {"spark": "apache/spark:4.1.3-python3", "postgres": "postgres:18"}
+_IMAGES = {"spark": "apache/spark:4.1.4-python3", "postgres": "postgres:18"}
 
 
 def _recipe(catalog: str, table_format: str, query_engine: str) -> dict[str, Any]:

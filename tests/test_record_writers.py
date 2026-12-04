@@ -1,4 +1,4 @@
-"""A run record is written once, by the run that owns it (CLI-5).
+"""A run record is written once, by the run that owns it.
 
 ``query`` prints and never writes into a record; ``benchmark`` writes a
 record of its own (``record_kind: "benchmark"``, ``parent_run_id``) and

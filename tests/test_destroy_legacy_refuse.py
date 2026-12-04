@@ -125,7 +125,7 @@ class TestNamespaceAbsent:
         from lakebench.cli._exit import refused_result_code
         from lakebench.exit_codes import ExitCode
 
-        assert refused_result_code(results) == ExitCode.REFUSED  # exit 3 (CLI-1)
+        assert refused_result_code(results) == ExitCode.REFUSED  # exit 3
         # Destroy must NOT have proceeded to delete the namespace.
         engine.k8s.delete_namespace.assert_not_called()
         # Only one report emitted -- the FAILED ownership-check.
@@ -176,7 +176,7 @@ class TestNamespaceAbsent:
         from lakebench.cli._exit import refused_result_code
         from lakebench.exit_codes import ExitCode
 
-        assert refused_result_code(results) == ExitCode.REFUSED  # exit 3 (CLI-1)
+        assert refused_result_code(results) == ExitCode.REFUSED  # exit 3
         engine.k8s.delete_namespace.assert_not_called()
 
 

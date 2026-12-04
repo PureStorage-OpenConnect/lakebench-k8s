@@ -87,6 +87,7 @@ from common import (
     log_job_metrics,
     mark_stream_started,
     materialised_source,
+    quiet_task_logs,
     refuse_fresh_checkpoint_over_data,
     replay_possible,
     sealed_txns_filter,
@@ -100,6 +101,7 @@ from pyspark.sql.functions import (
     coalesce,
     col,
     greatest,
+    least,
     lit,
 )
 from pyspark.sql.functions import (
@@ -1005,7 +1007,10 @@ def _merge_profiles(spark, tagged_txns, sid: str, batch_id: int, check_replay: b
             .join(new_in, on="entity_id", how="left")
             .select(
                 col("entity_id"),
-                coalesce(col("batch_first_out_ts"), col("batch_first_in_ts")).alias(
+                # least skips NULLs: the earliest event on either side, as the
+                # batch build takes it (coalesce would keep the send time
+                # when a receive came first in the same batch).
+                least(col("batch_first_out_ts"), col("batch_first_in_ts")).alias(
                     "batch_first_seen_ts"
                 ),
                 greatest(col("batch_last_out_ts"), col("batch_last_in_ts")).alias(
@@ -1399,6 +1404,7 @@ def refuse_reused_silver(spark, checkpoint_uri) -> None:
 
 def main() -> None:
     spark = SparkSession.builder.appName("lb-silver-stream-financial").getOrCreate()
+    quiet_task_logs(spark)
     spark.conf.set("spark.sql.session.timeZone", "UTC")
 
     log("=" * 60)

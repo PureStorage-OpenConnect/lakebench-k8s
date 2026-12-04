@@ -95,12 +95,14 @@ from common import (
     iceberg_table_stats,
     log,
     one_line,
+    quiet_task_logs,
     refresh_table,
     sealed_txns_filter,
     sealed_txns_filter_at,
     table_exists,
     ttd_line,
 )
+from detection_rules import SCREEN_CASE_WINDOW_DAYS
 from gold_finalize_financial import (
     DDL_ALERTS,
     DDL_CLUSTERS,
@@ -202,9 +204,14 @@ CONTINUOUS_RULES = (
 # new rows. Batch W4 keeps one alert per entity.
 # Continuous W5 is the transaction screen only: a rescreen alert reads a
 # counterparty's whole payment history, so rescreening is batch only.
+# Continuous W5 and W6 cut a case (an originator's payments to one
+# beneficiary matching one list entry) into windows, because a case over the
+# whole history would grow every tick and need that history re-read; batch
+# keeps one alert per relationship.
 CONTINUOUS_RULE_OVERRIDES = {
     "W4_risk_propagation": {"alert_window_hours": 7 * 24},
-    "W5_sanctions_match": {"rescreen": False},
+    "W5_sanctions_match": {"rescreen": False, "case_window_days": SCREEN_CASE_WINDOW_DAYS},
+    "W6_pep_counterparty": {"case_window_days": SCREEN_CASE_WINDOW_DAYS},
 }
 # Rules deliberately not run in continuous mode, recorded as 'skipped' so
 # their typologies render "not run" rather than a false 0% recall.
@@ -277,68 +284,6 @@ def _max_micros(df):
     """``unix_micros(MAX(ingest_ts))`` of ``df``, or None when it is empty or
     the column holds no non-null value."""
     return df.agg(unix_micros(max_("ingest_ts")).alias("t")).collect()[0]["t"]
-
-
-def _newest_sealed_ingest_epoch_s(spark, pinned, sealed):
-    """Newest ingest_ts over the SEALED rows of the pinned snapshot, in epoch
-    seconds (None if unknown), computed without a full scan of the sealed set
-    in the common case.
-
-    ``sealed`` is the pinned frame already semi-joined to the sealed batch
-    set (what detection reads). A direct MAX over it is a full scan: the
-    semi-join defeats Iceberg's file-metadata answer for MAX. ingest_ts is
-    the bronze file-landing time carried into silver and is not monotone with
-    ``_batch_id`` (a later batch can carry an older ingest_ts), so the newest
-    sealed value cannot be read off the newest batch; it is the true max over
-    every sealed row.
-
-    The pinned snapshot is the sealed rows plus the in-flight unsealed tail
-    (one batch not yet in the versions table). So:
-
-    - ``snapshot_max`` = MAX over the whole pinned snapshot is answered from
-      file metadata (no join, no data scan); it equals
-      max(sealed_max, unsealed_max).
-    - ``unsealed_max`` = MAX over the pinned rows NOT sealed (a left-anti
-      join), which scans only that small tail.
-    - When ``snapshot_max`` is strictly newer than ``unsealed_max`` (or there
-      is no unsealed row), the newest-ingest row is sealed, so the sealed max
-      equals ``snapshot_max`` exactly.
-    - Only when the newest-ingest row lies in the unsealed tail
-      (``snapshot_max == unsealed_max``) is the sealed max not derivable from
-      the two bounds; then, and only then, it falls back to MAX over the
-      sealed frame. In steady state almost every row is sealed and the newest
-      file-landing row is among them, so this path is not taken.
-
-    The result is identical to MAX over ``sealed`` in every case; the cheap
-    paths only avoid the scan. On any error it falls back to that direct MAX,
-    preserving the previous behaviour.
-    """
-    try:
-        snapshot_t = _max_micros(pinned)
-        if snapshot_t is None:
-            return None
-        # The unsealed tail: pinned rows whose (_stream_id, _batch_id) is not
-        # in the sealed set. left_anti of pinned against the sealed frame on
-        # the batch identity, so it mirrors whichever sealed filter was built.
-        batched = {"_stream_id", "_batch_id"} <= set(pinned.columns) <= set(sealed.columns)
-        if batched:
-            sealed_batches = sealed.select("_stream_id", "_batch_id").distinct()
-            unsealed = pinned.join(sealed_batches, ["_stream_id", "_batch_id"], "left_anti")
-            unsealed_t = _max_micros(unsealed)
-            if unsealed_t is None or snapshot_t > unsealed_t:
-                return snapshot_t / 1e6
-        # The newest-ingest row is in the unsealed tail (or the batch columns
-        # are absent): the sealed max needs the direct scan.
-        sealed_t = _max_micros(sealed)
-        return sealed_t / 1e6 if sealed_t is not None else None
-    except Exception as e:  # noqa: BLE001
-        log(f"[metrics] newest sealed ingest_ts unavailable: {one_line(e)}")
-        try:
-            sealed_t = _max_micros(sealed)
-            return sealed_t / 1e6 if sealed_t is not None else None
-        except Exception as e2:  # noqa: BLE001
-            log(f"[metrics] newest sealed ingest_ts fallback unavailable: {one_line(e2)}")
-            return None
 
 
 def _alert_content_keys(alerts):
@@ -539,13 +484,12 @@ def _token(snapshot):
 
 
 def _pin_silver(spark):
-    """(txns, txns snapshot, versions_used, row count, newest ingest_ts in
-    epoch seconds) of silver.transactions at its current snapshot, filtered
-    to sealed micro-batches by the versions table at ONE snapshot.
+    """(txns, txns snapshot, versions_used, row count, time-travel record)
+    of silver.transactions at its current snapshot, filtered to sealed
+    micro-batches by the versions table at ONE snapshot.
 
     The rules, the baseline and the time-to-detect lookup read this one
-    frame, so they all see the same transactions, and the newest ingest_ts
-    is exactly the newest row detection saw. Two readers do not: W2 reads
+    frame, so they all see the same transactions. Two readers do not: W2 reads
     silver.entities live (a customer row landing mid-tick can only add an
     alert), and the TM pass pins silver again itself when it runs.
 
@@ -558,9 +502,9 @@ def _pin_silver(spark):
     back to today's current-state filter and ``versions_used`` is ``none`` or
     ``unknown``, so a tick record never carries an id detection did not use.
     Without a transactions snapshot (empty table, or the lookup failed) the
-    table is read as it is and the probes fall back to the live table.
+    table is read as it is.
 
-    The sixth element is the time-travel record of the transactions snapshot
+    The fifth element is the time-travel record of the transactions snapshot
     (``snapshot_record``), from the snapshot metadata only; None without a
     snapshot. The row count falls back to ``iceberg_table_stats`` for the
     tick's ``silver_rows`` log when the summary has no count, but that value
@@ -577,7 +521,6 @@ def _pin_silver(spark):
             sid,
             _token(sid),
             rows,
-            _newest_ingest_epoch_s(spark, fq),
             None,
         )
     vsid = _current_snapshot(spark, f"{CATALOG}.{SILVER_BATCH_VERSIONS}")
@@ -600,8 +543,7 @@ def _pin_silver(spark):
     rows = tt["total_records"]
     if rows is None:
         rows, _ = iceberg_table_stats(spark, fq)
-    newest = _newest_sealed_ingest_epoch_s(spark, pinned, txns)
-    return txns, sid, versions_used, rows, newest, tt
+    return txns, sid, versions_used, rows, tt
 
 
 def _summary_int(value):
@@ -886,6 +828,9 @@ class TickState:
         # known, so the first tick registers again).
         self.manifest_files = None
         self.last_ingest_s = 0.0
+        # unix_micros of the newest ingest_ts among the rows ticks have read
+        # (tick_position), None before any.
+        self.newest_ingest_us = None
         self.ttd_baseline = TtdBaseline()
         # What the alerts since the last measured tick can be (_ttd_scope).
         self.ttd_scope = {}
@@ -896,6 +841,17 @@ class TickState:
         # MAX_CONSECUTIVE_FAILURES so a dashboard that never refreshes still
         # fails the job, as it did when the baseline ran first.
         self.baseline_failures = 0
+
+    def saw_ingest(self, newest_us):
+        """Carry a tick's newest ingest_ts (``tick_position``'s third value,
+        unix micros or None) and return the newest ingest_ts any tick has
+        read, in epoch seconds; None before any. This is the newest row
+        detection saw, which freshness is measured from."""
+        if newest_us is not None and (
+            self.newest_ingest_us is None or newest_us > self.newest_ingest_us
+        ):
+            self.newest_ingest_us = newest_us
+        return self.newest_ingest_us / 1e6 if self.newest_ingest_us is not None else None
 
     @classmethod
     def start(cls, spark):
@@ -972,22 +928,26 @@ def _union_cut(a, b):
 
 
 def tick_position(txns, seen):
-    """``(cut, position)`` of the rows this tick reads (``txns``) against the
-    previous tick's ``seen`` ({stream_id: newest batch_id}): ``cut`` is the
-    event-time spans (epoch microseconds, whole UTC days, merged) that hold
-    the rows outside ``seen``, None when there are none and
-    incremental_detection.FULL when ``seen`` is None (unknown); ``position`` is ``seen`` advanced by the newest batch of
-    those rows per stream. A silver without the stream's batch columns gives
-    (FULL, None), so every tick recomputes in full.
+    """``(cut, position, newest)`` of the rows this tick reads (``txns``)
+    against the previous tick's ``seen`` ({stream_id: newest batch_id}):
+    ``cut`` is the event-time spans (epoch microseconds, whole UTC days,
+    merged) that hold the rows outside ``seen``, None when there are none and
+    incremental_detection.FULL when ``seen`` is None (unknown); ``position``
+    is ``seen`` advanced by the newest batch of those rows per stream;
+    ``newest`` is ``unix_micros(MAX(ingest_ts))`` over those rows, None when
+    there are none. A silver without the stream's batch columns gives
+    (FULL, None, MAX over every row), so every tick recomputes in full.
 
-    Both come from one read of the same frame the rules read, so a batch
-    counts as seen only once its rows were read: a sealed batch whose rows
-    are briefly absent (silver replays it after a restart) is new when they
-    come back."""
+    All three come from one read of the same frame the rules read, so a
+    batch counts as seen only once its rows were read: a sealed batch whose
+    rows are briefly absent (silver replays it after a restart) is new when
+    they come back. ingest_ts is not monotone with ``_batch_id``, so the
+    newest row detection has seen is the max of ``newest`` over every tick,
+    which the caller carries."""
 
     if not {"_stream_id", "_batch_id"} <= set(txns.columns):
         # No batch columns to place a row: every tick is a full recompute.
-        return FULL, None
+        return FULL, None, _max_micros(txns) if "ingest_ts" in txns.columns else None
     prior = dict(seen or {})
     # Plain comparisons, so Iceberg skips the files of batches already seen
     # by their column bounds.
@@ -1000,25 +960,31 @@ def tick_position(txns, seen):
     # One row per (stream, day of new rows): datagen pods drift apart in
     # event time, so a tick's new rows lie on separate runs of days.
     day = (unix_micros(col("txn_timestamp")) / lit(DAY_US)).cast("long")
+    ingest = unix_micros(max_("ingest_ts")) if "ingest_ts" in txns.columns else lit(None)
     rows = (
         txns.filter(new)
         .groupBy("_stream_id", day.alias("d"))
-        .agg(max_("_batch_id").alias("b"))
+        .agg(max_("_batch_id").alias("b"), ingest.alias("t"))
         .collect()
     )
     position = dict(prior)
     for r in rows:
         if r["_stream_id"] is not None and r["b"] is not None:
             position[r["_stream_id"]] = max(int(r["b"]), position.get(r["_stream_id"], -1))
+    newest = max((int(r["t"]) for r in rows if r["t"] is not None), default=None)
     if seen is None:
-        return FULL, position
+        return FULL, position, newest
     days = sorted({int(r["d"]) for r in rows if r["d"] is not None})
     # Disjoint day-runs with their real event-time gaps preserved, NOT
     # merge_spans (which gap-fills to <=MAX_SPANS). The cut must reach
     # IncrementalDetection.cap_newest_spans as its true disjoint runs so the
     # tick can keep the newest and carry the older overflow; gap-fill coverage
     # is applied only where silver is read (widen/_within).
-    return (_disjoint_spans((d * DAY_US, (d + 1) * DAY_US) for d in days) or None), position
+    return (
+        (_disjoint_spans((d * DAY_US, (d + 1) * DAY_US) for d in days) or None),
+        position,
+        newest,
+    )
 
 
 def manifest_files(spark):
@@ -1082,7 +1048,7 @@ def run_tick(spark, state, cycle) -> dict:
         state.accounts_ready = register_accounts(spark)
     # Pinned before anything reads silver, so every reader sees this corpus.
     pinned_at = time.time()
-    txns, sid, versions_used, silver_rows, newest_ingest_s, tt = _pin_silver(spark)
+    txns, sid, versions_used, silver_rows, tt = _pin_silver(spark)
     # The tick record: the snapshots this tick read (entities and accounts by
     # metadata only; W2 still reads entities live), for the covered scorer.
     records = [
@@ -1120,7 +1086,8 @@ def run_tick(spark, state, cycle) -> dict:
     )
     # The silver position this tick read, from its own rows: the next tick's
     # new rows, late alerts and incremental cut are all judged against it.
-    cut, seen_now = tick_position(txns, state.prev_tick_seen)
+    cut, seen_now, newest_new_us = tick_position(txns, state.prev_tick_seen)
+    newest_ingest_s = state.saw_ingest(newest_new_us)
     # The baseline days from this cut are pending until a refresh writes
     # them, even if this tick fails before its baseline step.
     if cut is not None:
@@ -1357,6 +1324,7 @@ def _wait_for_silver(spark) -> None:
 def main() -> None:
     _install_signal_handlers()
     spark = SparkSession.builder.appName("lb-gold-refresh-financial").getOrCreate()
+    quiet_task_logs(spark)
     spark.conf.set("spark.sql.session.timeZone", "UTC")
 
     log("=" * 60)

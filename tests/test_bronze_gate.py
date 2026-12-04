@@ -1,4 +1,4 @@
-"""SAF-9: stale bronze on buckets the deployment did not create (SD-17).
+"""Stale bronze on buckets the deployment did not create.
 
 One gate, ``bronze_prefix_gate``, decides before any datagen Job whether the
 datagen prefix may be written: an owned bucket's prefix is cleared only with
@@ -214,7 +214,7 @@ class TestDeployerCycleZero:
         [
             # plain unowned bucket (fails reverted: clear skipped with an INFO line)
             ("plain-unowned", None, None),
-            # SAF-10: 1.6's adopted-empty record does not prove this cluster's claim
+            # 1.6's adopted-empty record does not prove this cluster's claim
             ("adopted-empty-record", "adopted_empty", None),
             # Row 4: our name tag, no cluster stamp, not in the record
             ("unproven-legacy", "legacy_name_tag", "reclaim-bucket"),

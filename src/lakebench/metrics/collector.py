@@ -20,6 +20,7 @@ from lakebench.metrics import provenance as _prov
 from lakebench.metrics.continuous_window import _AGGREGATE, _TRANSFORM, _WRITE, _num
 from lakebench.metrics.experiment import effective_trickle, experiment_inputs
 from lakebench.metrics.io import build_io
+from lakebench.metrics.loop_record import HISTORY_SLICES, LOOP_SLICES
 from lakebench.metrics.maintenance_policy import MAINTENANCE_POLICY_ID
 from lakebench.metrics.metric_registry import descriptions as _registry_descriptions
 from lakebench.metrics.provenance import run_provenance
@@ -305,10 +306,13 @@ class CycleMetrics:
     # interval out (``PipelineBenchmark._compute_batch_scores``).
     datagen_start: str = ""
     datagen_end: str = ""
+    # A loop iteration's own record (``metrics/loop_record.build_iteration``);
+    # empty for every other mode, and then left out of the record.
+    loop: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
-        return {
+        out: dict[str, Any] = {
             "cycle_index": self.cycle_index,
             "timestamp_start": self.timestamp_start,
             "timestamp_end": self.timestamp_end,
@@ -321,6 +325,9 @@ class CycleMetrics:
             "benchmark": self.benchmark.to_dict() if self.benchmark else None,
             "table_health": self.table_health,
         }
+        if self.loop:
+            out["loop"] = self.loop
+        return out
 
 
 @dataclass
@@ -586,6 +593,11 @@ class PipelineMetrics:
     # run end (metrics/storage_multiple.py). None when not measured.
     storage_multiple: dict[str, Any] | None = None
 
+    # A loop run's own verdict: {status: pass | fail | unknown,
+    # failed_iteration: {iteration, reason} | None}. None for a run of any
+    # other mode.
+    loop: dict[str, Any] | None = None
+
     def experiment_block(self) -> dict[str, Any] | None:
         """The experiment block: the stored one whenever the record has one,
         whatever its schema, and otherwise built from the snapshot's
@@ -653,6 +665,8 @@ class PipelineMetrics:
             d["storage_multiple"] = self.storage_multiple
         if self.cycle_series is not None:
             d["cycle_series"] = self.cycle_series
+        if self.loop is not None:
+            d["loop"] = self.loop
         experiment = self.experiment_block()
         if experiment is not None:
             d["experiment"] = experiment
@@ -1045,7 +1059,7 @@ class PipelineBenchmark:
 
     run_id: str
     deployment_name: str
-    pipeline_mode: str  # "batch" or "sustained"
+    pipeline_mode: str  # "batch", "sustained" or "loop"
     start_time: datetime
     end_time: datetime | None = None
 
@@ -1335,6 +1349,12 @@ class PipelineBenchmark:
             bronze_gb = (
                 bronze_stages[-1].input_size_gb if bronze_stages else self.total_data_processed_gb
             )
+            if self.pipeline_mode == "loop":
+                # A loop run's corpus is its sixty slices, but each iteration
+                # loads only the history and one more slice, so the bronze it
+                # read is judged against the slices it had loaded.
+                loaded = HISTORY_SLICES - 1 + len(self.cycles)
+                expected_gb = expected_gb * loaded / LOOP_SLICES
             self.scale_ratio = bronze_gb / expected_gb
 
     def _compute_sustained_scores(self) -> None:
@@ -2116,7 +2136,7 @@ class PipelineBenchmark:
             "config_snapshot": self.config_snapshot,
         }
         # Mode-specific top-level flags
-        if self.pipeline_mode == "batch":
+        if self.pipeline_mode in ("batch", "loop"):
             d["scale_ratio"] = ratio_out(self.scale_ratio, 3)
         else:
             d["ingest_ratio"] = (
@@ -2281,6 +2301,15 @@ _STREAMING_MAP: dict[str, str] = {
     "silver-stream": "silver",
     "gold-refresh": "gold",
 }
+
+
+def _pipeline_mode_name(run: PipelineMetrics, snapshot: dict[str, Any]) -> str:
+    """The record's ``pipeline_mode``: ``sustained`` when streaming jobs ran,
+    ``loop`` for a loop run, else ``batch``."""
+    if run.streaming:
+        return "sustained"
+    inputs = snapshot.get("experiment_inputs") or {}
+    return "loop" if (inputs.get("run_mode") or inputs.get("mode")) == "loop" else "batch"
 
 
 def build_pipeline_benchmark(
@@ -2625,7 +2654,7 @@ def build_pipeline_benchmark(
     benchmark = PipelineBenchmark(
         run_id=run.run_id,
         deployment_name=run.deployment_name,
-        pipeline_mode="sustained" if run.streaming else "batch",
+        pipeline_mode=_pipeline_mode_name(run, snapshot),
         start_time=run.start_time,
         end_time=run.end_time,
         stages=stages,
@@ -3576,10 +3605,14 @@ class MetricsCollector:
         ]:
             try:
                 # Continuous AML gold's detection state between passes
-                # (gold_refresh_financial) is working state, not gold; it is
-                # left out of the same listing, as it changes while measured.
+                # (gold_refresh_financial) and a loop run's own artefacts are
+                # working state, not gold; they are left out of the same
+                # listing. Nothing writes the loop prefix in a batch run, so
+                # its figure is the one it always had.
                 info = (
-                    s3_client.get_bucket_size(bucket, exclude_prefix=GOLD_INCREMENTAL_PREFIX)
+                    s3_client.get_bucket_size(
+                        bucket, exclude_prefix=(GOLD_INCREMENTAL_PREFIX, "_ml_loop/")
+                    )
                     if layer == "gold"
                     else s3_client.get_bucket_size(bucket)
                 )
@@ -3673,12 +3706,17 @@ class MetricsCollector:
             job_type=job_type,
         )
 
-        # Parse JOB METRICS section
-        metrics_match = re.search(
-            r"=== JOB METRICS: (\S+) ===(.*?)={40}",
-            logs,
-            re.DOTALL,
-        )
+        # Parse JOB METRICS section. A stage can print other blocks before its
+        # own (the loop silver stage runs the continuous merge first), so the
+        # block named after the stage wins; with none, the first block is used.
+        block_re = re.compile(r"=== JOB METRICS: (\S+) ===(.*?)={40}", re.DOTALL)
+        metrics_match = None
+        for candidate in block_re.finditer(logs):
+            if metrics_match is None:
+                metrics_match = candidate
+            if candidate.group(1) == job_type:
+                metrics_match = candidate
+                break
 
         if metrics_match:
             metrics_section = metrics_match.group(2)

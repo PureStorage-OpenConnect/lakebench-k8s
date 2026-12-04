@@ -449,10 +449,10 @@ def config_recipes(
         _json.set_data(data)
         return
 
-    from lakebench.config.support import MODES, support_matrix, workloads
+    from lakebench.config.support import matrix_columns, support_matrix
 
     states = {(r["recipe"], r["workload"], r["mode"]): r["state"] for r in support_matrix()}
-    cols = [(wl, m) for wl in workloads() for m in MODES]
+    cols = matrix_columns()
     _json.set_data(
         {
             "recipes": [

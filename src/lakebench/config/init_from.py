@@ -386,7 +386,7 @@ def _move_locations(data: dict[str, Any], changes: list[Change]) -> dict[str, An
         if not merged["architecture"]:
             merged.pop("architecture")
         # Top level, after name and recipe, as init writes it.
-        head = {k: merged.pop(k) for k in ("name", "recipe") if k in merged}
+        head: dict[str, Any] = {k: merged.pop(k) for k in ("name", "recipe") if k in merged}
         data = {**head, "workload": block, **merged}
         text = "-> workload" + (" (merged with the top-level block)" if had_top else "")
         changes.append(Change("moved", "architecture.workload", text))
