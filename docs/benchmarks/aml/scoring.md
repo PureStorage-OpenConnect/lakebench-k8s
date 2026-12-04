@@ -20,8 +20,10 @@ continuous run fails when its scorer counts zero alerts
   (`holder_entity_id`, `iban`), through which a planted participant's id
   resolves to its silver entity key.
 - The scorecard shows `fp_rate_by_rule` as **Off-target** (by alert id, not
-  payment), `txn_precision_by_rule` as **Txn precision**, and `fp_rate` in its
-  footer as **Overall off-target rate** beside the total alert count. None is
+  payment) with the count `nonplanted_alerts_by_rule` beside it,
+  `txn_precision_by_rule` as **Txn precision**, and in its footer `fp_rate` as
+  **Overall off-target rate** and `fp_alerts` as **Off-target alerts** beside
+  the total alert count. None is
   a production ops-queue false-positive rate
   ([aml-scoring.md](../../aml-scoring.md)).
 

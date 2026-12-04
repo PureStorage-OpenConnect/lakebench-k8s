@@ -12,10 +12,29 @@ tables and the analysts' queries change as the history gets longer.
 
 A loop run is its own comparison group. It compares only with another loop run
 of the same configuration, never with batch or continuous
-([10](comparability.md#10-comparability)). A rerun on the same deployment needs
-`lakebench run --regenerate`, because bronze holds the previous run's slices.
-Only one loop run can use a deployment at a time: the scores table and the
-gold state are per deployment.
+([10](comparability.md#10-comparability)). Only one loop run can use a
+deployment at a time: the scores table and the gold state are per deployment.
+
+### Running a loop
+
+```bash
+lakebench deploy examples/aml-loop.yaml
+lakebench run examples/aml-loop.yaml --yes
+```
+
+The run generates each iteration's slices itself, so it takes no `--generate`.
+A rerun on the same deployment adds `--regenerate`, because bronze holds the
+previous run's slices. A loop run refuses `--generate`, `--generate-only`,
+`--skip-generate`, `--stage`, `--duration`, `--continuous`, `--sustained`,
+`--skip-benchmark`, `--skip-maintenance`, `--deploy-only`, `--force-reset` and
+`--local` ([run](../../cli-reference.md#run)). The config requirements are in
+[The example and the loop table](#the-example-and-the-loop-table).
+
+The run exits 0 when every iteration, the benchmark and the planted-answer
+scoring pass; 1 when an iteration, the final scoring (including a run whose
+scoring did not score) or the tag cleanup fails; 2 for a refused flag or
+config; and 3 when datagen is refused, for example a non-empty bronze without
+`--regenerate` ([Exit codes](../../exit-codes.md)).
 
 ### Months and iterations
 
@@ -79,13 +98,12 @@ planted answer or the analysts' hidden truth.
   the fraction kept when the cap binds.
 - The first challenger is promoted when no model is in production. After that
   a challenger is promoted when its average precision beats production's by
-  0.01. With no positive in the evaluation month the comparison is `unknown`
+  at least 0.01 (compared in thousandths). With no positive in the evaluation month the comparison is `unknown`
   and production stays.
 - Iterations record `promoted`, `ap_challenger` and `ap_production`, and the
   loop table shows `v<k>` for a promotion and `=` for a kept model. They also
   record the months the challenger trained on (`train_months`) and the month it
-  was evaluated on (`evaluate_month`); a run stored before these fields existed
-  has neither.
+  was evaluated on (`evaluate_month`).
 
 Decisions are simulated ([8.5](tm-operations.md#85-tm-operations)), so model
 average precision and rule yield describe the simulation, not detection quality.
@@ -162,64 +180,30 @@ A loop run's report has a Workload replay tab and a Training tab beside the
 Scorecard. Hover a figure for its record path and whether it is recorded or
 derived; a value the record does not hold shows NR, never a stand-in.
 
-The replay plays the run back by iteration. A strip has one column per
-iteration (k, newest month, history rows, a small bar per stage), and play,
-pause, previous, next, a speed button and a scrubber move through the run's
-clock. Clicking a column jumps to that iteration. The ten stage cards show the
-current iteration, in the order it runs them:
+The **Workload replay** plays the run back iteration by iteration on its
+recorded clock. One card per stage shows the stage's input rows, pass or fail,
+or why it did not run, and changes at the stage's recorded end; the record
+holds no counts inside a stage. Alerts, escalations, ML alerts, the model
+decision and the physical bytes of bronze, silver and gold appear as their
+stage ends, and the curves of [Reading the curves](#reading-the-curves) grow
+one point per iteration.
 
-| Card | Shows | Field |
-|---|---|---|
-| Datagen | seconds of the datagen window | `datagen_start`, `datagen_end` (derived: end minus start) |
-| Bronze, Silver, ML detect, Gold, Tag, Train | input rows of the stage's job, or failed and its reason | `jobs[*].input_rows` of the cycle; status from `loop.stages.<stage>` |
-| Gates | pass or fail | `loop.stages.gates` |
-| Investigators | sessions run of requested, p50 | `loop.system.investigators` |
-| Period close | maintenance seconds, and the reproduce step's seconds or why it was skipped | `loop.system.maintenance.maintenance_s`, `loop.system.reproduce` |
+The **Training** tab answers, by iteration:
 
-A card changes at its stage's recorded end. While the stage runs it shows only
-the seconds elapsed of the recorded total; the record holds no counts inside a
-stage. A stage's start is drawn as its end minus its recorded elapsed seconds,
-because a job's recorded start is not the start of its work. A stage that did
-not run reads "not run", "skipped" with its reason, or "no iteration record".
-
-Under the cards, the rows at bronze, alerts, escalations and pending alerts at
-gold-finalize, ML alerts at ml-detect, the model decision at train and the
-physical bytes of bronze, silver and gold at the iteration's end appear when
-that stage ends. The curves of Reading the curves grow one point per iteration,
-at the iteration's recorded window end, with a button for each curve. A storage
-chart steps up the physical bytes of bronze, silver and gold the same way. There
-is no storage-rate lane, because the record sums write bytes across iterations
-onto the last window, so no rate over time can be read.
-
-The Training tab has one section per question, each with a chart and a table
-by iteration:
-
-- **Train seconds and training months**: `loop.stages.train.seconds` and the
-  number of months in `business.model.train_months`. A line is fitted to the
-  iterations that trained, seconds = fixed + per-month x months, by least
-  squares (derived). It is not fitted with fewer than three distinct training
-  month counts, and the tab says so.
-- **Throughput**: train rows and units per train second (derived). A sample
-  fraction below 1 means the training row cap bound and the rate is of the
-  sampled set.
-- **Model quality**: challenger and production average precision
-  (`business.model`) with the 0.01 promotion margin drawn above production's
-  and the promotions marked. The margin is documented in Train and promote, not
-  recorded.
-- **Model in production**: `version_in_production`, and the model each
-  iteration's ML detect scores with, which is the one from the iteration
-  before.
-- **Model output**: ML1_model alerts, ML-only escalations and ML detect
-  seconds.
-- **Label supply**: `units`, `positives` and `censored_units`.
-
-The months and the fit need the `train_months` field, which records stored before
-it was added lack. Those records show NR for
-the months and no fit; the other figures render unchanged.
+- **Train seconds and training months**: train seconds against the number of
+  `train_months`, with seconds = fixed + per-month x months fitted by least
+  squares once there are three distinct month counts.
+- **Throughput**: train rows and units per train second; a sample fraction
+  below 1 means the row cap bound.
+- **Model quality**: challenger and production average precision, the 0.01
+  margin and the promotions.
+- **Model in production**, **model output** (ML1_model alerts, ML-only
+  escalations, ML detect seconds) and **label supply** (`units`, `positives`,
+  `censored_units`).
 
 ### Limits
 
-Figures from one hive run at scale 10 over twelve iterations, history 71 to 120
+Figures from one Hive run at scale 10 over twelve iterations, history 71 to 120
 million rows. A run longer than twelve iterations was not tested.
 
 - Silver grew about 1.9 GB physical per iteration, one month, from 27.5 to

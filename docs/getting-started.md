@@ -209,6 +209,6 @@ The full order and the bucket ownership rules are in
   `lakebench logs lakebench.yaml trino --follow` and `lakebench query`; the
   last takes `--example revenue`, `channels`, `engagement` or `clv`, or your
   own `--sql`. Every command and flag: [CLI Reference](cli-reference.md).
-- [Running Pipelines](running-pipelines.md): batch and continuous modes
+- [Running Pipelines](running-pipelines.md): batch, continuous and AML loop modes
 - [Configuration](configuration.md): every YAML field
 - [Choosing a catalog](recipes.md#choosing-a-catalog): Hive or Polaris

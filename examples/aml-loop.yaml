@@ -55,7 +55,7 @@ architecture:
 
   pipeline:
     mode: loop
-    cycles: 12                   # iterations: months of tenure after the starting history
+    cycles: 12                   # iterations: one month each after the 16-month starting history
 
   tables:
     bronze: default.pacs008_raw
@@ -84,5 +84,7 @@ workload:
   datagen:
     scale: 1                     # ~10 GB pacs.008 baseline
     file_size: 64mb
+    # The financial generator ignores these (the corpus is a fixed 60
+    # months); they set only silver's data clock.
     timestamp_start: "2024-01-01"
     timestamp_end: "2025-01-01"

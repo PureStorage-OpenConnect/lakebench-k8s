@@ -15,8 +15,9 @@ The scorer runs as SQL through the Trino query engine after gold-finalize (batch
 | Recall | `typologies[].recall` | Share of a typology's planted instances that an alert from one of its designated rules touches |
 | Incidental recall | `incidental_recall` | The same, with alerts from any rule. The `random` control typology's incidental recall is the chance floor |
 | Off-target | `fp_rate_by_rule` | Share of a rule's alerts that touch no payment of its target typology, counted by alert |
+| Off-target alerts (beside each rule's off-target rate) | `nonplanted_alerts_by_rule` | How many of a rule's alerts touch no payment of its target typology |
 | Txn precision | `txn_precision_by_rule` | On-target share weighted by payments |
-| Overall off-target rate (footer) | `fp_rate` | One rate over all alerts, shown with the total alert count |
+| Overall off-target rate and off-target alerts (footer) | `fp_rate`, `fp_alerts` | One rate and one count over all alerts, shown with the total alert count |
 
 None of these is a production false-positive rate (next section). Each key is defined in [AML spec 8.4](benchmarks/aml/scoring.md#84-aml-scoring-reported-a-run-without-a-result-fails).
 
