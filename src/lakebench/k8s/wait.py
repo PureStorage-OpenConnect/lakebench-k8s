@@ -381,6 +381,62 @@ def _pod_has_terminal_waiting(namespace: str, label_selector: str | None) -> str
     return None
 
 
+def _rollout_pending(obj: Any) -> str | None:
+    """Why a Deployment's latest revision is not fully rolled out, or None.
+
+    ``ready_replicas`` counts pods of every revision, so a redeploy over a
+    healthy old pod would read as ready while the new revision has not
+    started, and a redeploy over a crash-looping old pod would fail on a pod
+    that is about to be replaced. A Deployment is rolled out only when the
+    controller has seen the latest spec, every desired replica runs the latest
+    template and no old replica is left.
+    """
+    status = obj.status
+    generation = obj.metadata.generation
+    observed = status.observed_generation
+    if isinstance(generation, int) and isinstance(observed, int) and observed < generation:
+        return "the controller has not yet seen the latest spec"
+    desired = obj.spec.replicas or 1
+    updated = status.updated_replicas
+    total = status.replicas
+    updated = updated if isinstance(updated, int) else 0
+    if updated < desired:
+        return f"{updated}/{desired} replicas run the latest revision"
+    if isinstance(total, int) and total > updated:
+        return f"{total - updated} replicas of an older revision still exist"
+    return None
+
+
+def _current_revision_selector(namespace: str, label_selector: str | None) -> str | None:
+    """Narrow ``label_selector`` to the pods of a Deployment's newest ReplicaSet.
+
+    Falls back to the original selector when the ReplicaSets cannot be read,
+    which keeps the old behavior instead of hiding a failure.
+    """
+    from kubernetes import client as k8s_client
+
+    if not label_selector:
+        return label_selector
+    try:
+        sets = (
+            k8s_client.AppsV1Api()
+            .list_namespaced_replica_set(namespace=namespace, label_selector=label_selector)
+            .items
+        )
+        newest = max(
+            sets,
+            key=lambda rs: int(
+                (rs.metadata.annotations or {}).get("deployment.kubernetes.io/revision", 0)
+            ),
+        )
+        template_hash = (newest.metadata.labels or {}).get("pod-template-hash")
+    except Exception:  # noqa: BLE001 - narrowing only
+        return label_selector
+    if not template_hash:
+        return label_selector
+    return f"{label_selector},pod-template-hash={template_hash}"
+
+
 def _wait_for_workload_ready(
     kind: str,
     read: Callable[[str, str], Any],
@@ -409,14 +465,21 @@ def _wait_for_workload_ready(
             desired = obj.spec.replicas or 1
             ready = obj.status.ready_replicas or 0
 
-            if ready >= desired:
+            pending = _rollout_pending(obj) if kind == "Deployment" else None
+            if ready >= desired and pending is None:
                 return True, f"{kind} {name} ready ({ready}/{desired} replicas)"
 
-            terminal = _pod_has_terminal_waiting(namespace, selector(obj))
+            pod_selector = selector(obj)
+            if kind == "Deployment":
+                # Pods of a superseded revision are about to be replaced; their
+                # crash loop says nothing about this deploy.
+                pod_selector = _current_revision_selector(namespace, pod_selector)
+            terminal = _pod_has_terminal_waiting(namespace, pod_selector)
             if terminal:
                 raise WaitTerminal(f"{kind} {name} pod entered terminal Waiting state: {terminal}")
 
-            return False, f"{kind} {name} not ready ({ready}/{desired} replicas)"
+            detail = f", rollout pending: {pending}" if pending else ""
+            return False, f"{kind} {name} not ready ({ready}/{desired} replicas{detail})"
         except ApiException as e:
             if e.status == 404:
                 return False, f"{kind} {name} not found"

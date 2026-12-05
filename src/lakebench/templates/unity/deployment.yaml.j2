@@ -17,22 +17,50 @@ spec:
         app: lakebench-unity
         app.kubernetes.io/component: unity-catalog
     spec:
-      serviceAccountName: lakebench-spark-runner
+      serviceAccountName: lakebench-unity
+      {% if not openshift_mode %}
+      securityContext:
+        runAsUser: 100
+        runAsGroup: 101
+        fsGroup: 101
+      {% endif %}
       initContainers:
+        # The image's own conf directory (logging, signing key location) plus
+        # the two files this deployment overrides, in a writable volume.
         - name: copy-config
-          image: busybox:1.36
+          image: {{ unity_image }}
+          imagePullPolicy: {{ image_pull_policy }}
           command: ["sh", "-c"]
           args:
             - |
+              cp /home/unitycatalog/etc/conf/* /config-dst/ &&
               cp /config-src/* /config-dst/
           volumeMounts:
             - name: config-src
               mountPath: /config-src
             - name: config
               mountPath: /config-dst
+        # 0.8.0 will not start on a database with no Unity schema. The upstream
+        # Helm chart runs the same step in an init container; it takes a lock on
+        # PostgreSQL and is a no-op once the schema is current.
+        - name: upgrade-schema
+          image: {{ unity_image }}
+          imagePullPolicy: {{ image_pull_policy }}
+          command: ["./bin/start-uc-server", "--upgrade-schema"]
+          volumeMounts:
+            - name: config
+              mountPath: /home/unitycatalog/etc/conf
       containers:
         - name: unity
           image: {{ unity_image }}
+          imagePullPolicy: {{ image_pull_policy }}
+          command: ["./bin/start-uc-server", "--port", "{{ unity_port }}"]
+          env:
+            - name: UC_SERVER_CREDENTIAL_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: lakebench-unity-encryption
+                  key: key
           ports:
             - containerPort: {{ unity_port }}
           resources:

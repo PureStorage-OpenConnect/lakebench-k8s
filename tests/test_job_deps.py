@@ -215,6 +215,7 @@ def test_the_duckdb_executor_never_autoinstalls():
 
     ex = DuckDBExecutor.__new__(DuckDBExecutor)
     ex.table_format = "iceberg"
+    ex.catalog_type, ex.catalog_name, ex.catalog_uri = "hive", "lakehouse", ""
     ex.s3_endpoint, ex.s3_region, ex.s3_path_style = "http://s3:80", "us-east-1", True
     script = ex._build_python_script("SELECT 1")
     assert script.index("autoinstall_known_extensions=false") < script.index("load_extension")

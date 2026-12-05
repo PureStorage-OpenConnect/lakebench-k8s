@@ -460,10 +460,9 @@ class ImagesConfig(ConfigModel):
     """Apache Polaris REST catalog image."""
     polaris_admin_tool: str = "apache/polaris-admin-tool:1.9.0"
     """Polaris admin tool image; bootstraps the Polaris metastore on a Polaris recipe."""
-    unity: str = (
-        "unitycatalog/unitycatalog:main"  # OSS Unity has no version tags; :main tracks 0.4.x
-    )
-    """Unity Catalog server image (Unity catalog only; no recipe uses it)."""
+    unity: str = "unitycatalog/unitycatalog:v0.8.0"
+    """Unity Catalog server image, used on a Unity recipe. 0.8.0 or later: the object store keys
+    are stored as an s3_compatible storage credential, which earlier releases do not have."""
     trino: str = "trinodb/trino:484"
     """Trino query engine image."""
     duckdb: str = "python:3.11-slim"
@@ -1228,11 +1227,10 @@ class UnityConfig(ConfigModel):
     """Unity Catalog configuration.
 
     OSS Unity Catalog is a self-hosted REST catalog server (Apache-licensed).
-    Uses PostgreSQL for persistence, similar to Polaris.
+    Uses PostgreSQL for persistence, similar to Polaris. Engines reach it through
+    its Iceberg REST API.
     """
 
-    spark_connector_version: str = "0.4.0"
-    """Unity Catalog Spark connector version the Spark jobs load."""
     port: int = Field(default=8080, ge=1, le=65535)
     """Unity Catalog REST API port."""
     resources: PolarisResourcesConfig = Field(default_factory=PolarisResourcesConfig)
@@ -1240,15 +1238,21 @@ class UnityConfig(ConfigModel):
 
     _removed_keys: ClassVar[dict[str, str]] = {
         "version": "the Unity Catalog that runs is the tag of images.unity.",
+        "spark_connector_version": (
+            "Spark reaches Unity through its Iceberg REST API and loads no Unity connector."
+        ),
     }
-    _removed_defaults: ClassVar[dict[str, Any]] = {"version": "0.4.0"}
+    _removed_defaults: ClassVar[dict[str, Any]] = {
+        "version": "0.4.0",
+        "spark_connector_version": "0.4.0",
+    }
 
 
 class CatalogConfig(ConfigModel):
     """Catalog service configuration."""
 
     type: CatalogType = CatalogType.HIVE
-    """Catalog service: `hive` or `polaris`. `unity` and `none` have no supported recipe and are refused."""
+    """Catalog service: `hive`, `polaris` or `unity`. `none` has no supported recipe and is refused."""
     hive: HiveConfig = Field(default_factory=HiveConfig)
     """Hive Metastore settings, used when `type` is `hive`."""
     polaris: PolarisConfig = Field(default_factory=PolarisConfig)
@@ -2393,17 +2397,17 @@ class WorkloadConfig(ConfigModel):
 # Supported component combinations (catalog, table_format, pipeline_engine,
 # query_engine): one per recipe. Unsupported combinations fail validation with
 # a clear error that lists these in this order: Iceberg before Delta, Hive
-# before Polaris, then by query engine. Unity is in none, because
-# UCSingleCatalog 0.4.0 calls generateTemporaryTableCredentials (STS) even for
-# EXTERNAL tables; Polaris is Iceberg-native, so it has no Delta combination.
+# before Polaris before Unity, then by query engine. Polaris and Unity are
+# Iceberg-native here, so neither has a Delta combination.
 _QUERY_ENGINE_ORDER = ("trino", "spark-thrift", "duckdb", "none")
+_CATALOG_ORDER = ("hive", "polaris", "unity")
 _SUPPORTED_COMBINATIONS = sorted(
     {
         tuple(_recipes.recipe_components(name).values())
         for name in _recipes.RECIPES
         if name != "default"
     },
-    key=lambda c: (c[1] != "iceberg", c[0] != "hive", _QUERY_ENGINE_ORDER.index(c[3])),
+    key=lambda c: (c[1] != "iceberg", _CATALOG_ORDER.index(c[0]), _QUERY_ENGINE_ORDER.index(c[3])),
 )
 
 
@@ -2463,14 +2467,12 @@ _COMBINATION_NOTES: dict[tuple[str, ...], str] = {
         "Polaris is an Iceberg-native REST catalog and has no Delta Lake "
         "support. Use Hive as the catalog for Delta tables."
     ),
-    ("unity", "iceberg"): (
-        "OSS Unity Catalog's Iceberg REST API is read-only (GET only), and "
-        "UCSingleCatalog 0.4.0 cannot write Iceberg from Spark 4.0."
-    ),
-    ("unity", "delta", "spark", "trino"): (
-        "Trino's Delta Lake connector requires a Hive Metastore "
-        "(hive.metastore.uri), and Unity deployments do not include one. "
-        "Trino has no native OSS Unity integration for Delta."
+    ("unity", "delta"): (
+        "Delta on Unity Catalog is not supported. The Unity Spark connector writes Delta "
+        "through the Unity Delta API and needs Delta 4.4.0, newer than the Delta versions "
+        "Lakebench supports, and Trino's Delta Lake connector requires a Hive Metastore "
+        "(hive.metastore.uri), which Unity deployments do not include. Use an Iceberg "
+        "recipe (for example unity-iceberg-spark-trino), or Hive for Delta."
     ),
 }
 

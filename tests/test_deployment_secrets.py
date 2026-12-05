@@ -224,7 +224,12 @@ def _destroy_secret_deletes(pvc_present: bool, pvc=None, pvc_error=None) -> list
 
 
 _ALWAYS_DELETED = {"lakebench-ca-certificate", "lakebench-s3-credentials", "lakebench-grafana"}
-_PVC_BOUND = {ds.HIVE_DB_SECRET, ds.POLARIS_DB_SECRET, ds.POLARIS_CLIENT_SECRET}
+_PVC_BOUND = {
+    ds.HIVE_DB_SECRET,
+    ds.POLARIS_DB_SECRET,
+    ds.POLARIS_CLIENT_SECRET,
+    ds.UNITY_ENCRYPTION_SECRET,
+}
 _TERMINATING = SimpleNamespace(metadata=SimpleNamespace(deletion_timestamp="2026-10-01T00:00:00Z"))
 
 

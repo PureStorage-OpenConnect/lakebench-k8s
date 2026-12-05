@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A redeploy judged a Deployment by the pods it was replacing**: the readiness wait counted ready pods of every revision and flagged a crash loop in any of them, so a redeploy over a crash-looping revision failed on the pod about to go away, and a redeploy over a healthy old pod read as ready while the new revision had not started. A Deployment is now ready only when its rollout is complete, and only the newest revision's pods can fail the wait. StatefulSets are unchanged.
 - **A loop run's live panel stays one panel at the bottom of the terminal.** Status lines on standard error, such as each datagen slice's window, wrote past the panel, so a copy of the panel was left in the scrollback per line and the line itself was drawn over.
 
 ## [1.8.0] - 2026-12-04

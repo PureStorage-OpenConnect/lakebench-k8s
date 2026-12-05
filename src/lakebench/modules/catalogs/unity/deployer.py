@@ -1,14 +1,16 @@
 """Unity Catalog deployment for Lakebench.
 
 Unity Catalog is an open-source REST catalog (Apache-licensed) that provides:
-- REST API (default port 8181) for Iceberg/Delta table management
+- REST API (default port 8080), with an Iceberg REST endpoint the engines use
 - PostgreSQL persistence backend
 - S3-compatible storage integration
 - No operator dependency (self-managed Deployment)
 
-FlashBlade integration:
-- pathStyleAccess=true (FlashBlade requires path-style)
-- Static S3 credentials (no STS credential vending)
+Object store integration (FlashBlade and other stores without STS):
+- The bootstrap Job stores the S3 keys as an s3_compatible storage credential
+- The server vends the endpoint and no keys (static-key-vending=endpoint-only),
+  so Spark and Trino keep their own static S3 keys, as with Polaris
+- Needs Unity Catalog 0.8.0 or later
 """
 
 from __future__ import annotations
@@ -20,8 +22,10 @@ from typing import TYPE_CHECKING
 import yaml
 
 from lakebench.deploy import deadline as deploy_deadline
+from lakebench.deploy.deployment_secrets import DeploymentSecretError, ensure_unity_encryption_key
 from lakebench.deploy.engine import DeploymentResult, DeploymentStatus, image_tag
 from lakebench.k8s import WaitStatus, wait_for_deployment_ready
+from lakebench.k8s.security import SCCGrantError, ensure_scc_rolebinding
 
 if TYPE_CHECKING:
     from lakebench.deploy.engine import DeploymentEngine
@@ -41,6 +45,7 @@ class UnityDeployer:
     """
 
     TEMPLATES = [
+        "unity/serviceaccount.yaml.j2",
         "unity/configmap.yaml.j2",
         "unity/service.yaml.j2",
         "unity/deployment.yaml.j2",
@@ -89,7 +94,21 @@ class UnityDeployer:
             # Step 1: Create unity database in PostgreSQL
             self._create_unity_db(namespace)
 
-            # Step 2: Deploy server + service
+            # Step 2: The encryption key Secret (the server reads it at start),
+            # then the server + service
+            from kubernetes import client as k8s_client
+
+            ensure_unity_encryption_key(k8s_client.CoreV1Api(), self.config, namespace)
+
+            # The image runs as uid 100 and its files are mode 550, so on
+            # OpenShift the pod needs the anyuid SCC, on its own ServiceAccount
+            # so no Spark pod is affected. The grant comes before the pod exists: a pod's
+            # SCC is chosen when it is created, so a late grant leaves it stuck.
+            # A failed grant stops here.
+            if self.context.get("openshift_mode"):
+                ensure_scc_rolebinding(
+                    k8s_client.RbacAuthorizationV1Api(), namespace, "lakebench-unity", "anyuid"
+                )
             for template_name in self.TEMPLATES:
                 yaml_content = self.renderer.render(template_name, self.context)
                 for doc in yaml.safe_load_all(yaml_content):
@@ -150,6 +169,13 @@ class UnityDeployer:
                 detail=unity_version,
             )
 
+        except (SCCGrantError, DeploymentSecretError) as e:
+            return DeploymentResult(
+                component="unity",
+                status=DeploymentStatus.FAILED,
+                message=str(e),
+                elapsed_seconds=time.time() - start,
+            )
         except Exception as e:
             logger.exception("Unity deployment failed")
             return DeploymentResult(

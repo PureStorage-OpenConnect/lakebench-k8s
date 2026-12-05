@@ -103,6 +103,9 @@ def _rendered(cfg) -> list[tuple[str, str]]:
 
         ex = DuckDBExecutor.__new__(DuckDBExecutor)
         ex.table_format = cfg.architecture.table_format.type.value
+        ex.catalog_type = cfg.architecture.catalog.type.value
+        ex.catalog_name = cfg.architecture.query_engine.duckdb.catalog_name
+        ex.catalog_uri = "http://unity:8080/api/2.1/unity-catalog/iceberg"
         ex.s3_endpoint, ex.s3_region, ex.s3_path_style = "http://s3:80", "us-east-1", True
         script = ex._build_python_script("SELECT 1")
         out.append(("duckdb-query", yaml.safe_dump({"script": script})))

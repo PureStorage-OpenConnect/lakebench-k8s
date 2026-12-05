@@ -1,47 +1,121 @@
+# Unity Catalog bootstrap Job
+# 1. Stores the object store keys as an s3_compatible storage credential
+#    (created, or replaced when it exists, so a rotated key or a new
+#    encryption key heals on the next deploy)
+# 2. Registers an external location per layer bucket
+# 3. Creates the catalog and the per-layer schemas
+#
+# Idempotent: Unity answers HTTP 400 with *_ALREADY_EXISTS for an object that
+# exists, which counts as success. Any other failure stops the Job.
 apiVersion: batch/v1
 kind: Job
 metadata:
   name: lakebench-unity-bootstrap
   namespace: {{ namespace }}
   labels:
+    app.kubernetes.io/name: lakebench
+    app.kubernetes.io/instance: {{ name }}
+    app.kubernetes.io/component: unity-bootstrap
     app.kubernetes.io/managed-by: lakebench
 spec:
   backoffLimit: 3
+  ttlSecondsAfterFinished: 3600
   template:
     metadata:
       labels:
-        app: lakebench-unity-bootstrap
+        app.kubernetes.io/component: unity-bootstrap
     spec:
-      serviceAccountName: lakebench-spark-runner
+      serviceAccountName: lakebench-unity
       restartPolicy: OnFailure
       containers:
         - name: bootstrap
-          image: busybox:1.36
-          command: ["sh", "-c"]
+          image: curlimages/curl:8.11.1
+          imagePullPolicy: {{ image_pull_policy }}
+          env:
+            - name: UC
+              value: "http://lakebench-unity.{{ namespace }}.svc.cluster.local:{{ unity_port }}/api/2.1/unity-catalog"
+            - name: S3_ENDPOINT
+              value: "{{ s3_endpoint }}"
+            - name: CATALOG_NAME
+              value: "{{ trino_catalog_name }}"
+            - name: BUCKET_BRONZE
+              value: "{{ bucket_bronze }}"
+            - name: BUCKET_SILVER
+              value: "{{ bucket_silver }}"
+            - name: BUCKET_GOLD
+              value: "{{ bucket_gold }}"
+            - name: ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: lakebench-s3-credentials
+                  key: accessKey
+            - name: SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: lakebench-s3-credentials
+                  key: secretKey
+          command: ["/bin/sh", "-c"]
           args:
             - |
-              UNITY_URL="http://lakebench-unity.{{ namespace }}.svc.cluster.local:{{ unity_port }}"
-              # Wait for Unity Catalog to be ready
-              echo "Waiting for Unity Catalog at $UNITY_URL..."
-              until wget -qO- "$UNITY_URL/api/2.1/unity-catalog/catalogs" >/dev/null 2>&1; do
+              echo "Waiting for Unity Catalog at $UC..."
+              until curl -sf -o /dev/null "$UC/catalogs"; do
                 echo "Waiting for Unity Catalog..."
                 sleep 5
               done
-              echo "Unity Catalog is ready"
-              # Create default catalog with storage root for managed tables
-              wget -qO- --post-data='{"name": "{{ trino_catalog_name }}", "comment": "Lakebench catalog", "storage_root": "s3://{{ bucket_silver }}/warehouse"}' \
-                --header='Content-Type: application/json' \
-                "$UNITY_URL/api/2.1/unity-catalog/catalogs" 2>&1 || echo "Catalog may already exist"
-              # Create default namespace (for bronze tables) with managed location
-              wget -qO- --post-data='{"name": "default", "catalog_name": "{{ trino_catalog_name }}", "comment": "Default namespace", "storage_root": "s3://{{ bucket_bronze }}/warehouse"}' \
-                --header='Content-Type: application/json' \
-                "$UNITY_URL/api/2.1/unity-catalog/schemas" 2>&1 || echo "Schema may already exist"
-              # Create silver schema with managed location
-              wget -qO- --post-data='{"name": "silver", "catalog_name": "{{ trino_catalog_name }}", "comment": "Silver layer", "storage_root": "s3://{{ bucket_silver }}/warehouse"}' \
-                --header='Content-Type: application/json' \
-                "$UNITY_URL/api/2.1/unity-catalog/schemas" 2>&1 || echo "Schema may already exist"
-              # Create gold schema with managed location
-              wget -qO- --post-data='{"name": "gold", "catalog_name": "{{ trino_catalog_name }}", "comment": "Gold layer", "storage_root": "s3://{{ bucket_gold }}/warehouse"}' \
-                --header='Content-Type: application/json' \
-                "$UNITY_URL/api/2.1/unity-catalog/schemas" 2>&1 || echo "Schema may already exist"
-              echo "Bootstrap complete"
+
+              # call METHOD PATH BODY: sets CODE and RESP
+              call() {
+                OUT=$(curl -s -w '\n%{http_code}' -X "$1" "$UC$2" \
+                  -H 'Content-Type: application/json' -d "$3")
+                CODE=$(echo "$OUT" | tail -n 1)
+                RESP=$(echo "$OUT" | sed '$d')
+              }
+
+              # create LABEL PATH BODY: ok on 200 or an existing object
+              create() {
+                call POST "$2" "$3"
+                if [ "$CODE" = "200" ]; then echo "$1 created"; return 0; fi
+                if echo "$RESP" | grep -q "ALREADY_EXISTS"; then echo "$1 exists"; return 0; fi
+                echo "ERROR: $1 returned HTTP $CODE: $RESP"
+                exit 1
+              }
+
+              S3_BODY='{"s3_endpoint": "'"$S3_ENDPOINT"'", "access_key_id": "'"$ACCESS_KEY"'", "secret_access_key": "'"$SECRET_KEY"'"}'
+              call POST /credentials '{"name": "lakebench-s3", "purpose": "STORAGE", "s3_compatible": '"$S3_BODY"'}'
+              if [ "$CODE" = "200" ]; then
+                echo "credential created"
+              elif echo "$RESP" | grep -q "ALREADY_EXISTS"; then
+                # An update replaces the stored credential as a whole.
+                call PATCH /credentials/lakebench-s3 '{"s3_compatible": '"$S3_BODY"'}'
+                if [ "$CODE" != "200" ]; then
+                  echo "ERROR: credential update returned HTTP $CODE: $RESP"
+                  exit 1
+                fi
+                echo "credential updated"
+              else
+                echo "ERROR: credential create returned HTTP $CODE: $RESP"
+                exit 1
+              fi
+
+              # One external location per distinct bucket: Unity refuses a second
+              # location over the same URL.
+              for B in $(printf '%s\n' "$BUCKET_BRONZE" "$BUCKET_SILVER" "$BUCKET_GOLD" | sort -u); do
+                create "external location $B" /external-locations \
+                  '{"name": "lakebench_'"$(echo "$B" | tr '-' '_')"'", "url": "s3://'"$B"'", "credential_name": "lakebench-s3"}'
+              done
+
+              # The catalog root is the bronze bucket, and default and bronze
+              # tables land there, as with Polaris. A catalog created through
+              # the REST API has no default schema, so it is created here.
+              create "catalog $CATALOG_NAME" /catalogs \
+                '{"name": "'"$CATALOG_NAME"'", "storage_root": "s3://'"$BUCKET_BRONZE"'/default"}'
+              create "schema default" /schemas \
+                '{"name": "default", "catalog_name": "'"$CATALOG_NAME"'", "storage_root": "s3://'"$BUCKET_BRONZE"'/default"}'
+              create "schema bronze" /schemas \
+                '{"name": "bronze", "catalog_name": "'"$CATALOG_NAME"'", "storage_root": "s3://'"$BUCKET_BRONZE"'/bronze"}'
+              create "schema silver" /schemas \
+                '{"name": "silver", "catalog_name": "'"$CATALOG_NAME"'", "storage_root": "s3://'"$BUCKET_SILVER"'/silver"}'
+              create "schema gold" /schemas \
+                '{"name": "gold", "catalog_name": "'"$CATALOG_NAME"'", "storage_root": "s3://'"$BUCKET_GOLD"'/gold"}'
+
+              echo "Unity bootstrap complete"

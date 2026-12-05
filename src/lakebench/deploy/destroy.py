@@ -3706,10 +3706,11 @@ def destroy_all(
             POLARIS_CLIENT_SECRET,
             POLARIS_DB_SECRET,
             POSTGRES_PVC,
+            UNITY_ENCRYPTION_SECRET,
         )
 
-        # The DB passwords and the Polaris client secret belong to the
-        # data in the Postgres PVC. If that PVC is still there (not being
+        # The DB passwords, the Polaris client secret and the Unity encryption
+        # key belong to the data in the Postgres PVC. If that PVC is still there (not being
         # deleted), keep them: a redeploy into a surviving namespace would
         # otherwise fall back to the v1.6 defaults and lose its metastore.
         data_survives = False
@@ -3719,7 +3720,12 @@ def destroy_all(
         except ApiException as e:
             if e.status != 404:
                 data_survives = True  # unknown: keep the secrets (fail safe)
-        tied_to_data = (HIVE_DB_SECRET, POLARIS_DB_SECRET, POLARIS_CLIENT_SECRET)
+        tied_to_data = (
+            HIVE_DB_SECRET,
+            POLARIS_DB_SECRET,
+            POLARIS_CLIENT_SECRET,
+            UNITY_ENCRYPTION_SECRET,
+        )
         for secret in [
             "lakebench-s3-credentials",
             "lakebench-ca-certificate",  # only when s3.ca_cert is set

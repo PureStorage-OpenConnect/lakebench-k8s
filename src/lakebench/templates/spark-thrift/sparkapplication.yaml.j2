@@ -127,13 +127,7 @@ spec:
                 --class org.apache.spark.sql.hive.thriftserver.HiveThriftServer2 \
                 --deploy-mode client \
                 --conf "spark.driver.extraClassPath={{ deps_thrift_classpath }}" \
-{% if table_format_type == "delta" and catalog_type == "unity" %}
-                --conf spark.sql.extensions=io.delta.sql.DeltaSparkSessionExtension \
-                --conf spark.sql.catalog.{{ spark_thrift_catalog_name }}=io.unitycatalog.spark.UCSingleCatalog \
-                --conf spark.sql.catalog.{{ spark_thrift_catalog_name }}.uri=http://lakebench-unity.{{ namespace }}.svc.cluster.local:{{ unity_port | default(8080) }} \
-                --conf spark.sql.catalog.{{ spark_thrift_catalog_name }}.token= \
-                --conf spark.sql.defaultCatalog={{ spark_thrift_catalog_name }} \
-{% elif table_format_type == "delta" %}
+{% if table_format_type == "delta" %}
                 --conf spark.sql.extensions=io.delta.sql.DeltaSparkSessionExtension \
                 --conf spark.sql.catalog.spark_catalog=org.apache.spark.sql.delta.catalog.DeltaCatalog \
                 --conf spark.databricks.delta.optimizeMetadataQuery.enabled=false \
@@ -151,6 +145,10 @@ spec:
                 --conf spark.sql.catalog.{{ spark_thrift_catalog_name }}.credential="lakebench:$POLARIS_CLIENT_SECRET" \
                 --conf spark.sql.catalog.{{ spark_thrift_catalog_name }}.warehouse={{ spark_thrift_catalog_name }} \
                 --conf spark.sql.catalog.{{ spark_thrift_catalog_name }}.scope=PRINCIPAL_ROLE:ALL \
+{% elif catalog_type == "unity" %}
+                --conf spark.sql.catalog.{{ spark_thrift_catalog_name }}.type=rest \
+                --conf spark.sql.catalog.{{ spark_thrift_catalog_name }}.uri=http://lakebench-unity.{{ namespace }}.svc.cluster.local:{{ unity_port }}/api/2.1/unity-catalog/iceberg \
+                --conf spark.sql.catalog.{{ spark_thrift_catalog_name }}.warehouse={{ spark_thrift_catalog_name }} \
 {% endif %}
                 --conf spark.sql.catalog.{{ spark_thrift_catalog_name }}.io-impl=org.apache.iceberg.aws.s3.S3FileIO \
                 --conf spark.sql.catalog.{{ spark_thrift_catalog_name }}.s3.endpoint={{ s3_endpoint }} \
