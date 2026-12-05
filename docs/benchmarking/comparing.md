@@ -35,7 +35,7 @@ is one deployment, so the two configs need different names.
 ```bash
 lakebench init --recipe hive-iceberg-spark-trino --endpoint http://your-s3-endpoint:80 -o lakebench-hive.yaml
 lakebench deploy lakebench-hive.yaml --yes
-lakebench run lakebench-hive.yaml --generate --yes
+lakebench run lakebench-hive.yaml --yes
 lakebench report lakebench.yaml
 lakebench report lakebench-hive.yaml
 ```

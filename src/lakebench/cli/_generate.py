@@ -720,7 +720,8 @@ def _generate_loaded(
                     # when the polling loop already saw the job finish).
                     f"Elapsed: {time.time() - start:.0f}s\n\n"
                     f"Data written to: s3://{esc(cfg.platform.storage.s3.buckets.bronze)}/{esc(written_prefix)}"
-                    f"\n\nNext: [bold]lakebench run[/bold]  to execute the pipeline",
+                    "\n\nNext: [bold]lakebench run --skip-generate[/bold]  to run the pipeline "
+                    "over this corpus",
                     title="Generation Complete",
                     expand=False,
                 )

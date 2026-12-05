@@ -11,7 +11,7 @@ checked; check them from `metrics.json` (`jobs[].output_rows`,
 
 | Check | Where | Gates? |
 |---|---|---|
-| Non-empty datagen prefix at `--generate` without `--regenerate` ([4.1](pipeline.md#41-batch-mode)) | `lakebench run` | yes (exit 3 before datagen; exit 4 when bronze cannot be listed) |
+| Non-empty datagen prefix at a generating `run` without `--regenerate` ([4.1](pipeline.md#41-batch-mode)) | `lakebench run` | yes (exit 3 before datagen; exit 4 when bronze cannot be listed) |
 | Datagen wait budget exceeded | `lakebench run` | yes (exit 1; "datagen timed out") |
 | Missing required bronze column; NULL settlement date | bronze-verify | yes (stage fails) |
 | NULL `uetr`/`txn_id`/`msg_id` | bronze-verify | no (warning) |

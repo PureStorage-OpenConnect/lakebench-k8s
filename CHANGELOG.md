@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Breaking
+
+- **Every `lakebench run` generates its corpus unless `--skip-generate` reuses it, and `--generate` is gone.** A single-cycle batch run (and `--local`) used to reuse bronze unless given `--generate`, while multi-cycle, loop and continuous runs generated and refused the flag; now all generate. A bare single-cycle `run` measures what `run --generate` did, datagen included; to measure over an existing corpus as before, add `--skip-generate`. A run over a bronze prefix that holds data is refused (exit 3) unless `--skip-generate` or `--regenerate` is given, and `--stage` still runs one stage over the corpus in bronze.
+
 ### Fixed
 
 - **A loop run's live panel stays one panel at the bottom of the terminal.** Status lines on standard error, such as each datagen slice's window, wrote past the panel, so a copy of the panel was left in the scrollback per line and the line itself was drawn over.

@@ -22,9 +22,9 @@ lakebench deploy examples/aml-loop.yaml
 lakebench run examples/aml-loop.yaml --yes
 ```
 
-The run generates each iteration's slices itself, so it takes no `--generate`.
-A rerun on the same deployment adds `--regenerate`, because bronze holds the
-previous run's slices. A loop run refuses `--generate`, `--generate-only`,
+The run generates each iteration's slices itself. A rerun on the same
+deployment adds `--regenerate`, because bronze holds the previous run's
+slices. A loop run refuses `--generate-only`,
 `--skip-generate`, `--stage`, `--duration`, `--continuous`, `--sustained`,
 `--skip-benchmark`, `--skip-maintenance`, `--deploy-only`, `--force-reset` and
 `--local` ([run](../../cli-reference.md#run)). The config requirements are in

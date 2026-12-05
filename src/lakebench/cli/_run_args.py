@@ -48,7 +48,6 @@ class RunArgs:
     continuous: bool = False
     sustained: bool = False
     duration: int | None = None
-    include_datagen: bool = False
     skip_deploy: bool = False  # --skip-preflight
     skip_infra: bool = False  # --skip-deploy
     allow_stale_bronze: bool = False
@@ -82,10 +81,12 @@ class RunContext:
 
 @dataclass(frozen=True)
 class RunPlan:
-    """What the arguments resolve to: the mode the run uses."""
+    """What the arguments resolve to: the mode the run uses, and whether it
+    generates its corpus in one go before its stages."""
 
     mode: str  # "batch", "continuous" or "loop"
     local: bool
+    generates: bool = False
 
 
 @dataclass(frozen=True)
@@ -155,10 +156,10 @@ RUN_RULES: tuple[RunRule, ...] = (
         "`--deploy-only` with `--generate-only`",
     ),
     RunRule(
-        lambda a, c: a.deploy_only and (bool(a.stage) or a.include_datagen or a.skip_generate),
-        "--deploy-only only deploys: --stage, --generate and --skip-generate do not apply",
+        lambda a, c: a.deploy_only and (bool(a.stage) or a.skip_generate),
+        "--deploy-only only deploys: --stage and --skip-generate do not apply",
         "drop them, or drop --deploy-only",
-        "`--deploy-only` with `--stage`, `--generate` or `--skip-generate`",
+        "`--deploy-only` with `--stage` or `--skip-generate`",
     ),
     RunRule(
         lambda a, c: a.skip_infra and (a.deploy_only or a.generate_only),
@@ -185,14 +186,17 @@ RUN_RULES: tuple[RunRule, ...] = (
     RunRule(
         lambda a, c: (
             a.regenerate
-            and not (a.include_datagen or a.generate_only or _multi_cycle_generates(a, c))
+            and not a.local
+            and c.mode != "continuous"  # the next row names both
+            and not (
+                a.generate_only or _single_cycle_generates(a, c) or _multi_cycle_generates(a, c)
+            )
         ),
-        "--regenerate only applies when the run generates: --generate, --generate-only, "
-        "or a multi-cycle batch or loop run without --skip-generate",
-        "drop --regenerate; or add --generate on a single-cycle run; or drop "
-        "--skip-generate on a multi-cycle run, which takes --regenerate alone",
-        "`--regenerate` on a run that does not generate (only `--generate`, "
-        "`--generate-only` or a multi-cycle batch or loop run without `--skip-generate` take it)",
+        "--regenerate only applies when the run generates: not with --skip-generate, "
+        "--stage or --deploy-only",
+        "drop --regenerate, or drop --skip-generate/--stage/--deploy-only",
+        "`--regenerate` on a run that does not generate (`--skip-generate`, `--stage` or "
+        "`--deploy-only`)",
     ),
     RunRule(
         lambda a, c: a.regenerate and (a.local or (c.mode == "continuous" and not a.generate_only)),
@@ -203,35 +207,12 @@ RUN_RULES: tuple[RunRule, ...] = (
     ),
     RunRule(
         lambda a, c: a.allow_stale_bronze and not _generates_bronze(a, c),
-        "--allow-stale-bronze only applies when the run generates into bronze: --generate, "
-        "a multi-cycle batch or loop run without --skip-generate (not --local), or "
-        "--generate-only",
-        "drop --allow-stale-bronze; or add --generate to a single-cycle batch run that is "
-        "not --local; or drop --skip-generate on a multi-cycle run",
-        "`--allow-stale-bronze` on a run that does not generate into bronze (only `--generate`, "
-        "`--generate-only` or a multi-cycle batch or loop run without `--skip-generate` take it; "
-        "not "
-        "`--local`, `--deploy-only` or a continuous run other than `--generate-only`)",
-    ),
-    RunRule(
-        lambda a, c: a.skip_generate and a.include_datagen,
-        "--skip-generate and --generate cannot be combined",
-        "pick one",
-        "`--skip-generate` with `--generate`",
-    ),
-    RunRule(
-        lambda a, c: (
-            a.include_datagen
-            and c.mode in ("batch", "loop")
-            and c.cycles > 1
-            and not a.local
-            and a.repeat is None  # --repeat's own multi-cycle row names it
-        ),
-        "--generate does not apply to a multi-cycle run: multi-cycle runs generate each "
-        "cycle before its stages",
-        "drop --generate (use --regenerate to replace an existing corpus), or set "
-        "architecture.pipeline.cycles to 1",
-        "`--generate` on a multi-cycle batch or loop run (`cycles` above 1)",
+        "--allow-stale-bronze only applies when the run generates into bronze: a batch or "
+        "loop run without --skip-generate, --stage or --local, or --generate-only",
+        "drop --allow-stale-bronze, or drop --skip-generate/--stage",
+        "`--allow-stale-bronze` on a run that does not generate into bronze (`--skip-generate`, "
+        "`--stage`, `--local`, `--deploy-only`, or a continuous run other than "
+        "`--generate-only`)",
     ),
     RunRule(
         lambda a, c: (
@@ -358,16 +339,24 @@ def _configured_mode(cfg: Any) -> str:
 def _generates_bronze(a: RunArgs, c: RunContext) -> bool:
     """Whether this run's own datagen writes into bronze through the bronze
     gate, the only place ``--allow-stale-bronze`` is read: ``--generate-only``
-    (its generate), or a batch run that is not ``--local`` or
-    ``--deploy-only`` and either generates (``--generate`` without
-    ``--skip-generate``) or runs more than one cycle without
-    ``--skip-generate``. A continuous run's datagen does not take the flag."""
-    if a.local or a.deploy_only:
+    (its generate), or a batch or loop run that is not ``--local`` and
+    generates. A continuous run's datagen does not take the flag."""
+    if a.local:
         return False
     if a.generate_only:
         return True
-    return c.mode in ("batch", "loop") and (
-        (a.include_datagen and not a.skip_generate) or _multi_cycle_generates(a, c)
+    return _single_cycle_generates(a, c) or _multi_cycle_generates(a, c)
+
+
+def _single_cycle_generates(a: RunArgs, c: RunContext) -> bool:
+    """A single-cycle batch run (or any ``--local`` one) generates its corpus
+    before its stages unless ``--skip-generate`` reuses the corpus in bronze,
+    ``--stage`` runs one stage over it, or ``--deploy-only`` or
+    ``--generate-only`` stops before the stages."""
+    return (
+        c.mode == "batch"
+        and (c.cycles == 1 or a.local)
+        and not (a.skip_generate or a.stage or a.deploy_only or a.generate_only)
     )
 
 
@@ -382,18 +371,22 @@ def _multi_cycle_generates(a: RunArgs, c: RunContext) -> bool:
     )
 
 
-def run_args_problems(args: RunArgs, cfg: Any) -> list[RunRule]:
-    """Every rule *args* break (empty when the run may start)."""
+def _context(args: RunArgs, cfg: Any) -> RunContext:
     from lakebench.config.c360_run import run_cycles
 
     mode = run_mode(args, cfg)
-    ctx = RunContext(
+    return RunContext(
         mode=mode,
         cycles=run_cycles(cfg),
         schema=_schema(cfg),
         investigators=_investigators(cfg, mode),
         configured_mode=_configured_mode(cfg),
     )
+
+
+def run_args_problems(args: RunArgs, cfg: Any) -> list[RunRule]:
+    """Every rule *args* break (empty when the run may start)."""
+    ctx = _context(args, cfg)
     return [rule for rule in RUN_RULES if rule.broken(args, ctx)]
 
 
@@ -424,4 +417,8 @@ def validate_run_args(args: RunArgs, cfg: Any) -> RunPlan:
         first = problems[0]
         more = f" ({len(problems) - 1} more refused argument(s))" if len(problems) > 1 else ""
         raise UsageError(f"{first.text(args)}{more}", next=first.next, path="run.args")
-    return RunPlan(mode=run_mode(args, cfg), local=args.local)
+    return RunPlan(
+        mode=run_mode(args, cfg),
+        local=args.local,
+        generates=_single_cycle_generates(args, _context(args, cfg)),
+    )

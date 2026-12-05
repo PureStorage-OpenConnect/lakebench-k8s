@@ -195,14 +195,13 @@ class TestCoResidentPodsAreCounted:
             ("single", ["--sustained", "--skip-generate"], "absent", (True, True)),
             ("single", ["--sustained", "--skip-generate"], "unfinished", (True, True)),
             ("single", ["--sustained", "--skip-generate"], "unknown", (True, True)),
-            # Batch creates datagen pods only with --generate or in a
-            # multi-cycle run, and a multi-cycle --skip-generate reuses its corpus.
-            ("single", [], "finished", (False, False)),
-            ("single", ["--generate"], "finished", (False, True)),
+            # Batch creates datagen pods unless --skip-generate reuses the
+            # corpus or --stage runs one stage over it.
+            ("single", [], "finished", (False, True)),
+            ("single", ["--skip-generate"], "finished", (False, False)),
+            ("single", ["--stage", "silver-build"], "finished", (False, False)),
             ("cycles", [], "finished", (False, True)),
             ("cycles", ["--skip-generate"], "finished", (False, False)),
-            # --generate with --skip-generate is refused before the preflight.
-            ("single", ["--generate", "--skip-generate"], "finished", None),
         ],
     )
     def test_run_passes_the_resolved_mode_to_the_check(

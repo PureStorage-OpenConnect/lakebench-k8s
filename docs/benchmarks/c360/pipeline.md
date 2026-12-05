@@ -9,10 +9,10 @@ UTC before any date is derived.
 ### 4.1 Batch mode (`pipeline.mode: batch`)
 
 `lakebench run` runs the stages in order, each as one SparkApplication; a
-failed stage stops the run. Single-cycle: datagen runs first only with
-`--generate`. With `cycles > 1`, datagen runs before every cycle unless
-`--skip-generate` reuses a finished multi-cycle corpus, and `--generate` is
-refused before any cluster call (exit 2, `cli/_run_args.py:RUN_RULES`).
+failed stage stops the run. Single-cycle: datagen runs first unless
+`--skip-generate` reuses the corpus in bronze or `--stage` runs one stage.
+With `cycles > 1`, datagen runs before every cycle unless `--skip-generate`
+reuses a finished multi-cycle corpus.
 
 1. **bronze-verify** (no bronze table is written in batch). Input: every
    landing Parquet file of this run's cycles. Checks:

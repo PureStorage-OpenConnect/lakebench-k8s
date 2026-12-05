@@ -999,13 +999,10 @@ _LOCAL_CONFIG_TEMPLATE = """\
 # `deploy --local` starts a Garage container and mints its own keys.
 #
 #   lakebench deploy {output} --local
-#   lakebench run {output} --local --generate --yes
+#   lakebench run {output} --local --yes
 #
-# The first `run --local` needs `--generate` to write bronze into the
-# local Garage bucket; without it the pipeline runs against an empty
-# bronze. On a later run against the same workdir the bronze corpus is
-# reused, so `--generate` is only needed again when the workdir was
-# cleared or the scale changed.
+# Each `run --local` generates bronze into the local Garage bucket first.
+# To rerun over the same corpus, add `--skip-generate`.
 #
 # Local mode is Iceberg-only. DuckDB cannot read Delta on a non-AWS S3
 # endpoint, so a Delta config here would fail at query time.
@@ -1200,5 +1197,5 @@ def _write_local_config(output: Path, content: str, scale: float) -> None:
     console.print()
     console.print("  Next:")
     console.print(f"    [bold]lakebench deploy {esc(output)} --local[/bold]")
-    console.print(f"    [bold]lakebench run {esc(output)} --local --generate --yes[/bold]")
-    console.print("  (--generate populates bronze on the first local run.)")
+    console.print(f"    [bold]lakebench run {esc(output)} --local --yes[/bold]")
+    console.print("  (add --skip-generate to rerun over the same bronze.)")

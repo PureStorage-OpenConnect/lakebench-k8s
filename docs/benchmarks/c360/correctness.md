@@ -10,7 +10,7 @@
 | Prerequisites (cluster capacity included), infrastructure readiness, and a Spark Operator not ready or not watching the namespace: refused (exit 4); a missing namespace exits 5 unless `--yes` deploys it first | both | `cli/_run.py` |
 | A dependency set missing or stale (exit 4) or not matching the deployment (exit 3), refused before anything is recorded | both | `cli/_helpers.py` |
 | At run end, these fail the run and the verdict's `dependency_set` gate: a query engine pod that ran a different dependency set; jobs built on a set other than the recorded one; pods unreadable for the check. The gate is skipped after an interrupt or a prerequisite failure | both | `cli/_helpers.py`, `metrics/verdict.py` |
-| `run --generate` or `generate` over a non-empty datagen prefix refused (exit 3) unless `--regenerate`, `--skip-generate` or `--allow-stale-bronze` applies ([3](generation.md#3-data-generation)); an unreadable bronze bucket exits 4 | batch | `cli/_helpers.py`, `deploy/datagen.py` |
+| A generating `run` or `generate` over a non-empty datagen prefix refused (exit 3) unless `--regenerate`, `--skip-generate` or `--allow-stale-bronze` applies ([3](generation.md#3-data-generation)); an unreadable bronze bucket exits 4 | batch | `cli/_helpers.py`, `deploy/datagen.py` |
 | Datagen exceeds its wait: exit 1 after deleting the datagen Job and any stream apps; the verdict's reasons say datagen timed out. A failed datagen in any cycle fails the run | batch | `cli/_run.py` |
 | bronze-verify: schema, a key column NULL in every row, rows > 0, rows surviving the filter > 0 | batch | `bronze_verify.py` |
 | silver-build: rows written > 0, known row count, data clock set, no unintended full rebuild | batch | `silver_build*.py` |

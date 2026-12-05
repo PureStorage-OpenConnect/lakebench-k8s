@@ -141,10 +141,9 @@ The prerequisite phase of `lakebench run` compares the minimum against what the 
 - **Skipping:** only `--skip-preflight` skips the check (`--skip-deploy`
   still runs it). The record then says `capacity: skipped`, and the verdict
   carries "capacity not checked".
-- **Datagen:** a batch `run` counts datagen only when it creates datagen
-  pods: with `--generate` (and not `--skip-generate`), or in a multi-cycle
-  run without `--skip-generate`. A plain batch `run` over data from an
-  earlier `lakebench generate` checks the Spark peak and the always-on pods.
+- **Datagen:** a batch `run` counts datagen when it creates datagen pods,
+  which is every run except one with `--skip-generate` or `--stage`. Such a
+  run over an existing corpus checks the Spark peak and the always-on pods.
 
 `lakebench deploy` runs the same check, without datagen, before it creates
 anything. So do `run --deploy-only`, `--generate-only` and run's auto-deploy.

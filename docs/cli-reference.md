@@ -238,8 +238,8 @@ Validated backends, what each check covers and what it does not:
 `config recommend CONFIG` sizes the config with the same sizing model the
 `run` capacity preflight uses.
 
-- Each scale is decided by the check the preflight makes (batch: a
-  `run --generate`).
+- Each scale is decided by the check the preflight makes (batch: a `run`
+  that generates).
 - Continuous mode prints two answers: a plain `run`, whose datagen Job is
   counted beside the streams, and a corpus generated before the streams
   start (`generate`, then `run --skip-generate` within an hour).
@@ -499,12 +499,11 @@ lakebench run [CONFIG_FILE] [OPTIONS]
 | `--skip-benchmark` |  | flag |  | Skip the query benchmark after pipeline completion |
 | `--continuous` |  | flag |  | Run in continuous mode: bronze-ingest -> silver-stream -> gold-refresh |
 | `--duration` |  | integer |  | Continuous run duration in seconds (default: from config, typically 1800) |
-| `--generate` |  | flag |  | Run datagen before pipeline stages (single-cycle batch only: a multi-cycle run generates in its cycles and refuses it; continuous always runs datagen) |
 | `--skip-preflight` |  | flag |  | Skip prerequisite checks (including the capacity check) and infrastructure validation; the record says capacity not checked |
 | `--skip-deploy` |  | flag |  | Skip the deploy and the infrastructure readiness check; the read-only prerequisite checks, cluster capacity included, still run |
-| `--skip-generate` |  | flag |  | Batch: reuse the corpus already in bronze. Refused (exit 3) when its series marker says the generate did not finish or was made for another cycle count, window or generation than the config's; a multi-cycle run needs a marker |
-| `--regenerate` |  | flag |  | Clears the datagen prefix in a bronze bucket this deployment created, before generating (before cycle 0 of a multi-cycle run); refused on any other bucket. Without it, a non-empty datagen prefix is refused (exit 3), so existing datagen output is never overwritten silently. Takes --generate on a single-cycle run, nothing more on a multi-cycle run, and is refused when the run does not generate. |
-| `--allow-stale-bronze` |  | flag |  | On a batch run with --generate, a multi-cycle batch run without --skip-generate, or --generate-only: generate over objects already in the datagen prefix of a bronze bucket this deployment did not create. Rows may be over-counted; metrics.json records it (datagen.stale_bronze). |
+| `--skip-generate` |  | flag |  | Batch: reuse the corpus already in bronze instead of generating one. Refused (exit 3) when its series marker says the generate did not finish or was made for another cycle count, window or generation than the config's; a multi-cycle run needs a marker |
+| `--regenerate` |  | flag |  | Clears the datagen prefix in a bronze bucket this deployment created, before generating (before cycle 0 of a multi-cycle run); refused on any other bucket. Without it, a non-empty datagen prefix is refused (exit 3), so existing datagen output is never overwritten silently. Refused when the run does not generate (--skip-generate, --stage, --deploy-only). |
+| `--allow-stale-bronze` |  | flag |  | On a batch or loop run that generates, or --generate-only: generate over objects already in the datagen prefix of a bronze bucket this deployment did not create. Rows may be over-counted; metrics.json records it (datagen.stale_bronze). |
 | `--skip-maintenance` |  | flag |  | Skip maintenance (compaction, snapshot expiry): before the benchmark in batch, and the in-stream maintenance rounds in continuous |
 | `--force-rebuild` |  | flag |  | Silver batch only: opt in to a full rebuild that would drop an existing populated silver table. Atomically bumps the deployment's silver rebuild epoch so downstream Delta idempotency keys move to a new namespace. |
 | `--force-reset` |  | flag |  | Continuous c360 only: allow the run to drop existing bronze_raw, silver and gold tables, stream checkpoints and raw data before starting |
@@ -523,7 +522,7 @@ Exit paths of this command (the shared ones, such as usage errors, prerequisites
 - `1` `run.namespace_gone`: the namespace was deleted, or deleted and deployed again, during a continuous `run`, or could not be read three times over a minute; the record names it in abort_reason
 - `1` `repeat.no_verified_corpus`: `run --repeat` found no verified corpus to reuse after repetition 1
 - `2` `run.args`: a `run` argument or combination is refused before any cluster call
-- `3` `run.series_mismatch`: a `run` that reuses the corpus (`--skip-generate`, or one cycle without `--generate`) finds its series marker unfinished, unreadable, or written for another cycle count, window or generation than the config's
+- `3` `run.series_mismatch`: a `run` that reuses the corpus (`--skip-generate`, or one cycle with `--stage` or `--deploy-only`) finds its series marker unfinished, unreadable, or written for another cycle count, window or generation than the config's
 - `2` `run.protected_corpus`: a protected AML corpus (evaluation or robustness role or seed, or a run record from one) reached a command that reads or scores data; `generate --registered-corpus` got a config naming none; or bronze-verify, or its check before `run --stage`, refused the manifest (held-out or spent seed, no corpus seed, missing, unreadable)
 - `3` `run.deps_mismatch`: the recorded dependency set does not check, or the server or a query engine pod runs another set than the deployment recorded
 - `3` `run.bronze_nonempty`: datagen would write over a non-empty bronze prefix: without --regenerate, or with it on a bucket this deployment cannot prove it owns (a continuous run too, when objects land in the prefix after its reset)
@@ -531,7 +530,7 @@ Exit paths of this command (the shared ones, such as usage errors, prerequisites
 - `4` `run.prereq_failed`: a `run` preflight check failed
 - `4` `capacity.shortfall`: free cluster capacity is below the run's floor, or its largest pod fits no node
 - `4` `capacity.unknown`: the run's capacity check could not read the nodes or pods (the check fails closed)
-- `4` `run.no_corpus`: a `run` that reuses the corpus (`--skip-generate`, or one cycle without `--generate`) finds no corpus in bronze: nothing was generated yet
+- `4` `run.no_corpus`: a `run` that reuses the corpus (`--skip-generate`, or one cycle with `--stage` or `--deploy-only`) finds no corpus in bronze: nothing was generated yet
 - `4` `run.deps_missing`: the deployment has no dependency server (deployed by 1.6, or never deployed)
 - `4` `run.deps_stale`: the dependency set is not verified for this config: the deploy did not finish, the request changed since deploy, or the server has no Ready pod
 - `5` `run.namespace_missing_no_yes`: `run` would create a missing namespace and was not given --yes
@@ -543,15 +542,13 @@ cluster call, and exits 2 (usage) naming the first refused one:
 - `--stage` that is not `bronze-verify`, `silver-build` or `gold-finalize`;
 - `--stage` with a continuous run (flag or config);
 - `--deploy-only` with `--generate-only`;
-- `--deploy-only` with `--stage`, `--generate` or `--skip-generate`;
+- `--deploy-only` with `--stage` or `--skip-generate`;
 - `--skip-deploy` with `--deploy-only` or `--generate-only`;
 - `--generate-only` with `--skip-generate`;
 - `--local` with `--deploy-only`, `--generate-only`, `--force-rebuild` or `--skip-maintenance`;
-- `--regenerate` on a run that does not generate (only `--generate`, `--generate-only` or a multi-cycle batch or loop run without `--skip-generate` take it);
+- `--regenerate` on a run that does not generate (`--skip-generate`, `--stage` or `--deploy-only`);
 - `--regenerate` with `--local`, or with a continuous run other than `--generate-only`;
-- `--allow-stale-bronze` on a run that does not generate into bronze (only `--generate`, `--generate-only` or a multi-cycle batch or loop run without `--skip-generate` take it; not `--local`, `--deploy-only` or a continuous run other than `--generate-only`);
-- `--skip-generate` with `--generate`;
-- `--generate` on a multi-cycle batch or loop run (`cycles` above 1);
+- `--allow-stale-bronze` on a run that does not generate into bronze (`--skip-generate`, `--stage`, `--local`, `--deploy-only`, or a continuous run other than `--generate-only`);
 - `--generate-only` on a multi-cycle batch or loop run (`cycles` above 1);
 - `--skip-generate` on a multi-cycle financial (AML) batch or loop run;
 - `--force-reset` on a batch or loop run;
@@ -613,7 +610,7 @@ with no QpH.
 
 1. **Prerequisites** -- check kubectl, helm, the cluster, S3, Spark Operator
 2. **Infrastructure** -- verify deployed components are ready
-3. **Generate** -- optional datagen (with `--generate`)
+3. **Generate** -- datagen (skipped with `--skip-generate` or `--stage`)
 4. **Pipeline** -- bronze-verify, silver-build, gold-finalize
 5. **Maintenance** -- pre-benchmark compaction and snapshot expiry (measures cost)
 6. **Benchmark** -- query benchmark with pre/post compaction QpH comparison
@@ -671,7 +668,7 @@ before it stops its streams.
   members of the series' corpus, which passed, and the corpus.
 - The corpus carries `stale_bronze` when repetition 1's bronze was
   generated with `--allow-stale-bronze` over objects already there, by its
-  own `--generate` or an earlier `generate`. Rows may then be over-counted
+  own generate or an earlier `generate`. Rows may then be over-counted
   in every repetition.
 - The manifest is the authority on membership: only repetitions that passed
   and are members count.
@@ -682,7 +679,7 @@ before it stops its streams.
 
 #### Reusing a corpus
 
-Every generate (`generate`, `run --generate`, each cycle of a
+Every generate (`generate`, a single-cycle `run`, each cycle of a
 multi-cycle run, and a continuous run's datagen) writes a corpus series
 marker, `<datagen prefix>/_corpus/series.json`, in the bronze bucket. What
 it holds, how a clear marks the prefix, and why a prefix holding only the
@@ -692,7 +689,7 @@ generation parameters are the seed, scale, customer id space, file size,
 dirty ratio and image.
 
 A batch run that reuses the corpus (`--skip-generate`, or a single-cycle
-run without `--generate`) reads the marker after the prerequisite checks
+run with `--stage` or `--deploy-only`) reads the marker after the prerequisite checks
 and before anything is deployed or submitted.
 
 - Refused (exit 3, `run.series_mismatch`) when the marker says the generate
@@ -1377,8 +1374,8 @@ passed. None of them appears in `--help` or in the reference above.
 | `recommend --extended` | accepted: a deprecated alias; prints a warning | `--slow-datagen` |
 | `recommend -e` | accepted: a deprecated alias; prints a warning | `--slow-datagen` |
 | `config upgrade` | refused (exit 2): it rewrote configs lossily and wrote secrets in plaintext | lakebench init --from OLD.yaml -o NEW.yaml |
-| `clean bronze` | refused (exit 2): a run regenerates its own corpus, so the corpus a record names is the one it read | lakebench run CONFIG --generate --regenerate; on a bucket this deployment did not create, `lakebench admin reclaim-bucket` first (an owner action) |
-| `clean data` | refused (exit 2): a run regenerates its own corpus, so the corpus a record names is the one it read | lakebench clean silver CONFIG and lakebench clean gold CONFIG, then lakebench run CONFIG --generate --regenerate; on a bucket this deployment did not create, `lakebench admin reclaim-bucket` first (an owner action) |
+| `clean bronze` | refused (exit 2): a run regenerates its own corpus, so the corpus a record names is the one it read | lakebench run CONFIG --regenerate; on a bucket this deployment did not create, `lakebench admin reclaim-bucket` first (an owner action) |
+| `clean data` | refused (exit 2): a run regenerates its own corpus, so the corpus a record names is the one it read | lakebench clean silver CONFIG and lakebench clean gold CONFIG, then lakebench run CONFIG --regenerate; on a bucket this deployment did not create, `lakebench admin reclaim-bucket` first (an owner action) |
 | `clean metrics` | refused (exit 2): run records and journals are evidence, and the CLI does not delete them | nothing |
 | `clean journal` | refused (exit 2): run records and journals are evidence, and the CLI does not delete them | nothing |
 | `init --access-key`, `init --secret-key` | refused (exit 2): init writes a reference to the variable, never the key | export LAKEBENCH_S3_ACCESS_KEY and LAKEBENCH_S3_SECRET_KEY (or the names --credentials-env PREFIX gives) |
@@ -1395,7 +1392,7 @@ The path from install to `destroy` is the tutorial in
 ### Re-running the Pipeline
 
 ```bash
-lakebench run --generate --regenerate # clear the datagen prefix, regenerate, re-run
+lakebench run --regenerate            # clear the datagen prefix, regenerate, re-run
 ```
 
 ### Running a Single Stage

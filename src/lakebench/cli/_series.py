@@ -54,7 +54,6 @@ logger = logging.getLogger(__name__)
 #: generate reads, --allow-stale-bronze included), a rebuild of silver and
 #: gold from the bronze repetition 1 verified.
 LATER_REPETITION = {
-    "include_datagen": False,
     "regenerate": False,
     "allow_stale_bronze": False,
     "skip_generate": True,
@@ -228,7 +227,8 @@ def run_series(
     out_dir = Path(DEFAULT_OUTPUT_DIR) / "series"
     storage = MetricsStorage()
     pristine = cfg.model_copy(deep=True)
-    generates = bool(options.get("include_datagen")) and not options.get("skip_generate")
+    # Repetition 1 generates unless --skip-generate reuses the corpus.
+    generates = not options.get("skip_generate")
     print_info(f"Series {series_id}: {n} repetition(s) over one corpus")
 
     rep1: dict[str, Any] | None = None
@@ -365,7 +365,7 @@ def run_series(
                     "from_run_id": record.get("run_id"),
                     # Set when repetition 1's bronze was generated over objects
                     # already in a bucket this deployment did not create (by
-                    # its own --generate or an earlier generate): D1 hashes
+                    # its own generate or an earlier one): D1 hashes
                     # those too, and rows may be over-counted in every
                     # repetition.
                     "stale_bronze": (record.get("datagen") or {}).get("stale_bronze"),

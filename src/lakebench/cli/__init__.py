@@ -1365,9 +1365,9 @@ def info(
             raise ValueError("Could not detect cluster capacity")
         cluster_cores = cap.total_cpu_millicores // 1000
         cluster_gb = cap.total_memory_bytes // (1024**3)
-        # The run preflight's decision for run --generate: datagen and
-        # Trino sized against this cluster, as run sizes them. A plain batch
-        # run creates no datagen pod and is checked without one.
+        # The run preflight's decision for a run that generates: datagen and
+        # Trino sized against this cluster, as run sizes them. A run with
+        # --skip-generate creates no datagen pod and is checked without one.
         from lakebench.config.sizing import check_capacity
 
         verdict = check_capacity(cfg, cap)

@@ -853,7 +853,7 @@ Code: `src/lakebench/cli/_sustained.py:_run_iceberg_maintenance`,
    lakebench destroy <config>
    lakebench deploy <config>
    lakebench generate <config> --timeout 14400
-   lakebench run <config> --timeout 7200
+   lakebench run <config> --skip-generate --timeout 7200
    ```
 
 Do not skip the generate step: the pipeline needs source data in the bronze

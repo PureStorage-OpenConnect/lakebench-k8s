@@ -357,8 +357,8 @@ def _journal_safe(fn, *args, **kwargs) -> None:
 def stop_previous_datagen_or_exit(cfg, what: str = "Refusing to generate") -> None:
     """``stop_previous_datagen``; a refusal or an unknown pod state exits.
 
-    Called before the bronze gate (``generate``, ``run --generate``, the
-    multi-cycle loop) and before a continuous reset, so no pod of an
+    Called before the bronze gate (``generate``, a batch ``run`` that
+    generates, the multi-cycle loop) and before a continuous reset, so no pod of an
     earlier datagen Job writes after the prefix is checked or cleared.
     Live pods exit 3 (``datagen.pods_live``). Pods that cannot be listed,
     or a Job that cannot be deleted, exit 4 as an unreachable cluster does
@@ -386,7 +386,7 @@ def enforce_bronze_gate(cfg, regenerate: bool, allow_stale_bronze: bool = False)
     """Run the bronze gate before datagen; a refusal exits with its code.
 
     ``lakebench.deploy.datagen.bronze_prefix_gate`` decides (one table for
-    every caller: ``generate``, ``run --generate``, the multi-cycle loop
+    every caller: ``generate``, a batch ``run`` that generates, the multi-cycle loop
     before cycle 0). A non-empty datagen prefix is refused unless
     ``--regenerate`` (a bucket this deployment may empty: the datagen prefix
     is cleared) or ``--allow-stale-bronze`` (any other bucket: datagen writes

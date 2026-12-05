@@ -1062,7 +1062,7 @@ Recommended timeouts:
 
 ```bash
 lakebench generate lakebench.yaml --timeout 14400  # 4 hours
-lakebench run lakebench.yaml --timeout 7200               # 2 hours
+lakebench run lakebench.yaml --skip-generate --timeout 7200  # 2 hours
 ```
 
 Check that the cluster can hold this scale with

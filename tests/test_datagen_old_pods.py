@@ -281,7 +281,7 @@ def _cli_order(monkeypatch, tmp_path, command, argv, *, gate_module, cycles=1):
     ("command", "argv", "gate_module", "kw"),
     [
         ("generate", ["--yes"], "_generate", {}),
-        ("run", ["--generate", *_RUN], "_run", {}),
+        ("run", _RUN, "_run", {}),
         ("run", _RUN, "_run", {"cycles": 2}),
     ],
 )
@@ -376,10 +376,8 @@ def test_deployer_takes_the_gates_decision_not_the_flag(
     monkeypatch.setattr("lakebench.deploy.DatagenDeployer", _Refusing)
     if command == "generate":
         argv = ["--yes"]
-    elif cycles > 1:
-        argv = _RUN
     else:
-        argv = ["--generate", *_RUN]
+        argv = _RUN
     extras = {"architecture": f"{{pipeline: {{cycles: {cycles}}}}}"} if cycles > 1 else {}
     cfg = dg._write_cfg(tmp_path, **extras)
     res = CliRunner().invoke(app, [command, str(cfg), *argv, "--allow-stale-bronze"])

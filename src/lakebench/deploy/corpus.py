@@ -27,7 +27,7 @@ Lifecycle, all on the CLI host:
    no marker at all it records the cycle alone. Never raises: a failed read
    or write leaves the marker as it was, the safe side.
 3. ``series_problem``: before a run that reuses the corpus (``--skip-generate``,
-   or a single-cycle run without ``--generate``), the marker must be
+   or a single-cycle run with ``--stage`` or ``--deploy-only``), the marker must be
    complete for the config's cycle count and windows, and its generation
    must equal the config's (the image digest excepted). A single-cycle run
    over a corpus with no marker (v1.6, or an older ``generate``) proceeds.

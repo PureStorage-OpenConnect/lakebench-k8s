@@ -299,7 +299,7 @@ class Recorder:
     lease_signal: str | None = None
     #: Number of deletes left before one is interrupted (None: never).
     interrupt_delete_after: int | None = None
-    #: The bronze datagen prefix is empty (a batch --generate scenario).
+    #: The bronze datagen prefix is empty (a single-cycle batch run that generates).
     fresh_bronze: bool = False
     #: The datagen Job this run deployed has not finished.
     datagen_running: bool = False
@@ -1722,7 +1722,7 @@ class FakeDatagenDeployer:
         )
 
     def get_progress(self, *args, **kwargs) -> dict[str, Any]:
-        """Batch --generate's progress poll: both pods have finished."""
+        """A generating batch run's progress poll: both pods have finished."""
         _checked(self._rec, self._real.get_progress, *args, **kwargs)
         self._rec.add("Datagen", "get_progress")
         if self._rec.interrupt is not None and self._rec.interrupt[0] == "datagen":
@@ -1975,7 +1975,12 @@ def install_fakes(monkeypatch, rec: Recorder, scenario: Scenario) -> None:
     rec.lease_signal = scenario.lease_signal
     rec.foreign = set(scenario.foreign)
     rec.interrupt_delete_after = scenario.interrupt_delete_after
-    rec.fresh_bronze = "--generate" in scenario.argv
+    pipeline = (scenario.config.get("architecture") or {}).get("pipeline") or {}
+    rec.fresh_bronze = (
+        pipeline.get("mode", "batch") == "batch"
+        and int(pipeline.get("cycles", 1)) == 1
+        and not {"--skip-generate", "--stage", "--deploy-only"} & set(scenario.argv)
+    )
     rec.datagen_running = scenario.datagen_running
     rec.interrupt_after_state = scenario.interrupt_after_state
     import kubernetes.client

@@ -14,7 +14,7 @@ config for the workload and mode otherwise.
   scale at which every scale up to it is admitted
   (``largest_fitting_scale``).
 
-In batch that is the preflight's decision for ``run --generate``. In
+In batch that is the preflight's decision for a ``run`` that generates. In
 continuous there are two answers and recommend prints both: a plain
 ``run``, whose datagen Job is counted beside the streams, and a corpus
 generated first (``generate``, then ``run --skip-generate`` within an hour,
@@ -252,7 +252,7 @@ def recommend_impl(
     console.print()
 
     continuous = mode_label == "continuous"
-    # Batch: the decision for run --generate (datagen counted). Continuous:
+    # Batch: the decision for a run that generates (datagen counted). Continuous:
     # "first" is a corpus generated before the streams start, "plain" a run
     # that generates its own corpus beside them.
     verdicts: dict[tuple[int, bool], CapacityVerdict] = {}

@@ -619,7 +619,7 @@ def bronze_prefix_gate(
     replaced, so the silver-state data clock is cleared.
 
     Every generate takes it before its first datagen Job: ``generate``,
-    ``run --generate`` and a multi-cycle run before cycle 0. A prefix holding
+    a single-cycle batch ``run`` and a multi-cycle run before cycle 0. A prefix holding
     only the corpus series marker (``_corpus/series.json``, left by a clear
     or a generate that stopped) counts as empty (``_holds_corpus``).
     """

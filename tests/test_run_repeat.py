@@ -125,7 +125,7 @@ def test_repeat_three_records_one_series(tmp_path, monkeypatch):
 def test_repeat_datagen_once_and_allow_stale_bronze_only_reaches_repetition_1(
     tmp_path, monkeypatch
 ):
-    """--generate --repeat 3: datagen deploys once, and --allow-stale-bronze is
+    """--repeat 3 that generates: datagen deploys once, and --allow-stale-bronze is
     a generate option so repetition 1 takes it while the later repetitions do
     not generate and run without it (the run-args rule would otherwise refuse
     repetition 2)."""
@@ -140,7 +140,7 @@ def test_repeat_datagen_once_and_allow_stale_bronze_only_reaches_repetition_1(
 
     monkeypatch.setattr(run_mod, "_run_once", once)
     result, rec, records, manifest = _series(
-        tmp_path, monkeypatch, argv=["--generate", "--allow-stale-bronze", "--yes", "--repeat", "3"]
+        tmp_path, monkeypatch, argv=["--allow-stale-bronze", "--yes", "--repeat", "3"]
     )
     assert result.exit_code == 0, result.output
     assert sum(1 for c in rec.calls if c[:2] == ["Datagen", "deploy"]) == 1
@@ -340,8 +340,8 @@ def _rewrite(rec):
     [
         (None, 1, "series.corpus_changed"),
         (None, 2, "before repetition 3"),
-        # --generate: D1 comes from repetition 1's saved record.
-        (["--generate", "--yes", "--repeat", "3"], 1, "series.corpus_changed"),
+        # Repetition 1 generates: D1 comes from its saved record.
+        (["--yes", "--repeat", "3"], 1, "series.corpus_changed"),
     ],
     ids=["after-rep1", "after-rep2", "generated-after-rep1"],
 )
