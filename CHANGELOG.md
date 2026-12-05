@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Every `lakebench run` generates its corpus unless `--skip-generate` reuses it, and `--generate` is gone.** A single-cycle batch run (and `--local`) used to reuse bronze unless given `--generate`, while multi-cycle, loop and continuous runs generated and refused the flag; now all generate. A bare single-cycle `run` measures what `run --generate` did, datagen included; to measure over an existing corpus as before, add `--skip-generate`. A run over a bronze prefix that holds data is refused (exit 3) unless `--skip-generate` or `--regenerate` is given, and `--stage` still runs one stage over the corpus in bronze.
 
+### Changed
+
+- **A loop run's Workload replay is a diagram of the lakehouse**: the running stage lights up and carries data, table heights follow their S3 bytes, alerts, cases and SARs filed count up as gold is built, Train shows the challenger against production and Tag pins flags on silver and gold. The headline curves stay in the Scorecard's loop table. See [AML spec 4.6](docs/benchmarks/aml/loop.md#replay-and-training-in-the-report).
+
 ### Fixed
 
 - **A redeploy judged a Deployment by the pods it was replacing**: the readiness wait counted ready pods of every revision and flagged a crash loop in any of them, so a redeploy over a crash-looping revision failed on the pod about to go away, and a redeploy over a healthy old pod read as ready while the new revision had not started. A Deployment is now ready only when its rollout is complete, and only the newest revision's pods can fail the wait. StatefulSets are unchanged.

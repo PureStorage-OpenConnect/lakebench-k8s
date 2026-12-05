@@ -248,6 +248,54 @@ def test_iteration_values_match_the_record() -> None:
     }
 
 
+def test_funnel_maintenance_operations_and_layer_bytes() -> None:
+    record = _record()
+    cycle = record["cycles"][2]
+    gold_ix = next(n for n, j in enumerate(cycle["jobs"]) if j["job_type"] == "gold-finalize")
+    cycle["jobs"][gold_ix]["tm_ops"]["funnel"].update(alerts=100, cases=10, sars=2)
+    system = cycle["loop"]["system"]
+    system["maintenance"]["outcomes"] = [
+        {"operations": [{"total": 19, "succeeded": 19}]},
+        {"operations": [{"total": 19, "succeeded": 3}]},
+    ]
+    system["storage"]["buckets"] = [
+        {"layers": ["bronze"], "physical_bytes": 300.0},
+        {"layers": ["silver"], "physical_bytes": 200.0},
+        {"layers": ["gold"], "physical_bytes": 50.0},
+        {"layers": ["gold"], "physical_bytes": 25.0},
+    ]
+    system["storage"]["tables"] = [
+        {"layer": "bronze", "current_bytes": 290.0},
+        {"layer": "gold", "current_bytes": 10.0},
+        {"layer": "gold", "current_bytes": 5.0},
+    ]
+    it = _block(record)["iterations"][2]
+    funnel = it["cards"]["funnel"]
+    assert {k: c["value"] for k, c in funnel.items()} == {"alerts": 100, "cases": 10, "sars": 2}
+    assert funnel["sars"]["path"] == f"cycles[2].jobs[{gold_ix}].tm_ops.funnel.sars"
+    ops = it["close"]["maintenance_ops"]
+    assert (ops["succeeded"]["value"], ops["total"]["value"]) == (22, 38)
+    assert ops["total"]["basis"].startswith("derived")
+    layers = it["cards"]["storage"]["layers"]
+    got = {k: (v["bucket_bytes"]["value"], v["live_bytes"]["value"]) for k, v in layers.items()}
+    # Silver has a bucket but no table listed, so its live bytes are NR.
+    assert got == {"bronze": (300.0, 290.0), "silver": (200.0, None), "gold": (75.0, 15.0)}
+    assert layers["silver"]["live_bytes"]["basis"].startswith("NR")
+
+
+def test_a_bucket_shared_by_two_layers_counts_for_neither() -> None:
+    record = _record()
+    system = record["cycles"][2]["loop"]["system"]
+    system["storage"]["buckets"] = [
+        {"layers": ["bronze"], "physical_bytes": 300.0},
+        {"layers": ["silver", "gold"], "physical_bytes": 250.0},
+    ]
+    layers = _block(record)["iterations"][2]["cards"]["storage"]["layers"]
+    assert layers["bronze"]["bucket_bytes"]["value"] == 300.0
+    assert layers["silver"]["bucket_bytes"]["value"] is None
+    assert layers["gold"]["bucket_bytes"]["value"] is None
+
+
 def test_first_iteration_has_no_model_and_no_ml_alerts() -> None:
     it = _block()["iterations"][0]
     assert it["cards"]["alerts_ml"]["basis"].startswith("NR")

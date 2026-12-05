@@ -138,9 +138,9 @@ and are not part of any layer's size.
 
 ### Reading the curves
 
-The record keeps a series per iteration. The Workload replay tab draws five
-curves; the Scorecard's loop section has the loop table, the first curve as
-bars split by stage, and the alerts per rule per iteration:
+The record keeps a series per iteration. The Scorecard's loop section has the
+loop table, with one column per series, the first series as bars split by
+stage, and the alerts per rule per iteration:
 
 | Curve | Reads |
 |---|---|
@@ -185,13 +185,33 @@ A loop run's report has a Workload replay tab and a Training tab beside the
 Scorecard. Hover a figure for its record path and whether it is recorded or
 derived; a value the record does not hold shows NR, never a stand-in.
 
-The **Workload replay** plays the run back iteration by iteration on its
-recorded clock. One card per stage shows the stage's input rows, pass or fail,
-or why it did not run, and changes at the stage's recorded end; the record
-holds no counts inside a stage. Alerts, escalations, ML alerts, the model
-decision and the physical bytes of bronze, silver and gold appear as their
-stage ends, and the curves of [Reading the curves](#reading-the-curves) grow
-one point per iteration.
+The **Workload replay** plays the run back on its recorded clock as a diagram
+of the lakehouse: datagen, the bronze, silver and gold tables, the Spark stages
+between them, ML detect, Train and Tag, the gates, Trino and the investigator
+sessions. The running stage lights up and carries data along its edge, and a
+stage's seconds appear at its recorded end; the record holds no counts inside
+a stage, so a count shown while a stage runs is the recorded total scaled by
+the elapsed share.
+
+- Each table's height follows the bytes of its S3 bucket at the last period
+  end, scaled to that table's largest size in the run. Hover it for the bytes
+  on S3 against the live table bytes.
+- Alerts, Cases and SARs filed under Gold show the period's new counts, the
+  difference between this iteration's `tm_ops.funnel` and the last. The first
+  iteration builds gold over the whole history, so its counts are the totals.
+- After Train, a chart shows the challenger's and production's average
+  precision and whether the challenger was promoted; a promoted model moves
+  into ML detect.
+- After Tag, a flag on silver and gold marks the snapshots the loop's tags pin.
+- During the period close, maintenance runs on Trino against all three layers;
+  its pill turns red with the operations that succeeded out of those run when
+  any failed.
+- Steps shorter than about 1.5 seconds of playback are slowed to stay
+  readable, and the reproduce check and storage measurement are played faster.
+
+The counters under the diagram (history rows, alerts, ML alerts, SARs filed,
+ML-only escalations, model in production) change when the stage that records
+them ends.
 
 The **Training** tab answers, by iteration:
 

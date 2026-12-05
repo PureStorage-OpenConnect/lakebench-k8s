@@ -23,7 +23,6 @@ across iterations onto the last window, so no rate over time can be read.
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Mapping
 from html import escape
@@ -36,7 +35,7 @@ from lakebench.metrics.loop_record import (
     month_label,
     month_number,
 )
-from lakebench.reports.replay import _CSS, _epoch, _json_for_script, _offset
+from lakebench.reports.replay import _epoch, _json_for_script, _offset
 
 LOOP_REPLAY_VERSION = 1
 
@@ -52,6 +51,7 @@ _SEGMENT_STAGES = tuple(name for name, _ in JOB_STAGES.values())
 _JOB_TYPE_OF = {name: job_type for job_type, (name, _) in JOB_STAGES.items()}
 _LAYERS = ("bronze", "silver", "gold")
 _MODEL_FIELDS = (
+    "trained",
     "promoted",
     "version_in_production",
     "ap_challenger",
@@ -60,7 +60,10 @@ _MODEL_FIELDS = (
     "train_months",
     "evaluate_month",
     "reason",
+    "positives",
+    "units",
 )
+_FUNNEL_FIELDS = ("alerts", "cases", "sars")
 _SUMMARY_FIELDS = ("first", "last", "growth", "slope", "per_iteration")
 
 
@@ -260,6 +263,26 @@ def _period_close(
         repro = {"status": "skipped", "reason": _at(record, f"{repro_path}.skipped")}
     else:
         repro = {"status": "NR", "reason": _cell(None, repro_path)}
+    maintenance = _mapping(system.get("maintenance"))
+    operations = [
+        op
+        for outcome in maintenance.get("outcomes") or []
+        if isinstance(outcome, Mapping)
+        for op in outcome.get("operations") or []
+        if isinstance(op, Mapping)
+    ]
+    ops_path = f"{loop_path}.system.maintenance.outcomes[*].operations[*]"
+    ops_basis = "derived: summed over every operation of every outcome"
+
+    def _ops(field: str) -> dict[str, Any]:
+        values = [_num(op.get(field)) for op in operations]
+        known = bool(values) and all(v is not None for v in values)
+        return _cell(
+            int(sum(v for v in values if v is not None)) if known else None,
+            f"{ops_path}.{field}",
+            ops_basis,
+        )
+
     return {
         **_span(
             start,
@@ -270,6 +293,7 @@ def _period_close(
         ),
         # Listed, not placed: the record holds how long each took, not when.
         "maintenance_s": _at(record, f"{loop_path}.system.maintenance.maintenance_s"),
+        "maintenance_ops": {"succeeded": _ops("succeeded"), "total": _ops("total")},
         "reproduce": repro,
         "storage": {
             "value": None,
@@ -293,11 +317,35 @@ def _storage(record: Mapping[str, Any], loop_path: str, loop: Mapping[str, Any])
     unknown = None
     if isinstance(storage, Mapping) and storage.get("status") == "unknown":
         unknown = str(storage.get("reason"))
+    storage = _mapping(storage)
+    buckets = [b for b in storage.get("buckets") or [] if isinstance(b, Mapping)]
+    tables = [t for t in storage.get("tables") or [] if isinstance(t, Mapping)]
     layers: dict[str, Any] = {}
     for layer in _LAYERS:
+        held = [b for b in buckets if layer in (b.get("layers") or [])]
+        bucket_bytes = None
+        if held and all(
+            list(b.get("layers") or []) == [layer]
+            and not b.get("listing_error")
+            and _num(b.get("physical_bytes")) is not None
+            for b in held
+        ):
+            bucket_bytes = sum(float(b["physical_bytes"]) for b in held)
+        live = [_num(t.get("current_bytes")) for t in tables if t.get("layer") == layer]
+        live_bytes = sum(v for v in live if v is not None) if live and None not in live else None
         layers[layer] = {
             "physical_bytes": _at(record, f"{base}.layers.{layer}.physical_bytes"),
             "current_bytes": _at(record, f"{base}.layers.{layer}.current_bytes"),
+            "bucket_bytes": _cell(
+                bucket_bytes,
+                f"{base}.buckets[*].physical_bytes",
+                "derived: sum over the buckets that hold this layer and no other",
+            ),
+            "live_bytes": _cell(
+                live_bytes,
+                f"{base}.tables[*].current_bytes",
+                "derived: sum of the current bytes of the layer's tables",
+            ),
         }
     return {"unknown": unknown, "layers": layers, "tags_live": _at(record, f"{base}.tags_live")}
 
@@ -361,6 +409,14 @@ def _cards(
             if gold_path
             else _cell(None, f"{base}.jobs[*].tm_ops.alerts_by_disposition.pending_l1")
         ),
+        "funnel": {
+            name: (
+                _at(record, f"{gold_path}.tm_ops.funnel.{name}")
+                if gold_path
+                else _cell(None, f"{base}.jobs[*].tm_ops.funnel.{name}")
+            )
+            for name in _FUNNEL_FIELDS
+        },
         "ml_only_escalations": _at(record, f"{loop_path}.business.ml_only_escalations"),
         "model": _model(record, loop_path, loop),
         "storage": _storage(record, loop_path, loop),
@@ -546,32 +602,170 @@ def build_loop_replay(record: Mapping[str, Any]) -> dict[str, Any] | None:
 
 # -- the page -----------------------------------------------------------------
 
-_FAIL_COLOR = "#d9534f"
-_MEASURE_COLORS = {"gates": "#475569", "investigators": "#a8b5ac", "close": "#c4cfc6"}
-
-#: The ten cards of an iteration in execution order: key, phase caption, title,
-#: implementation line, and whether the card is a measurement (drawn muted).
-_CARDS = (
-    ("datagen", "Generate", "Datagen", "Datagen → S3", False),
-    ("bronze-verify", "Ingest", "Bronze", "Spark · verify", False),
-    ("silver-build", "Prepare", "Silver", "Spark · build", False),
-    ("ml-detect", "Detect", "ML detect", "Spark · ML detect", False),
-    ("gold-finalize", "Assemble", "Gold", "Spark · finalize", False),
-    ("gates", "Check", "Gates", "Measurement", True),
-    ("tag", "Tag", "Tag", "Spark · tag", False),
-    ("train", "Train", "Train", "Spark · train", False),
-    ("investigators", "Investigate", "Investigators", "Measurement", True),
-    ("close", "Close", "Period close", "Measurement · maintenance", True),
+#: The counters under the diagram: key, label.
+_COUNTERS = (
+    ("hist", "History rows"),
+    ("alerts", "Alerts"),
+    ("ml", "ML alerts"),
+    ("sar", "SARs filed"),
+    ("mlonly", "ML-only escalations"),
+    ("model", "Model in production"),
 )
+#: Investigator figures drawn at most; more sessions light them in proportion.
+_MAX_FIGURES = 8
 
-_CURVES = (
-    ("business_seconds_per_mrow", "s per Mrow"),
-    ("business_seconds", "business s"),
-    ("investigator_p50_s", "investigator p50 s"),
-    ("maintenance_s_per_gb", "maintenance s per GB"),
-    ("metadata_bytes_per_gb", "metadata B per GB"),
-)
 
+def _value(cell: Any) -> Any:
+    return cell.get("value") if isinstance(cell, Mapping) else None
+
+
+def _parent(cell: Mapping[str, Any]) -> str:
+    return str(cell["path"]).rsplit(".", 1)[0]
+
+
+def _view_iteration(it: Mapping[str, Any]) -> dict[str, Any] | None:
+    """One iteration as the diagram reads it: windows, values and the record
+    path of each figure it shows. None for an iteration with no record or no
+    window: the diagram has nothing to place."""
+    band = it.get("band") or {}
+    if not it.get("has_record") or band.get("start") is None or band.get("end") is None:
+        return None
+    cards = it["cards"]
+    close = it.get("close")
+    inv = it["investigators"]
+    storage = cards["storage"]
+    layers = storage["layers"]
+    store = None
+    if storage["unknown"] is None and all(
+        _value(layers[layer]["bucket_bytes"]) is not None for layer in _LAYERS
+    ):
+        store = {
+            "disk": {layer: _value(layers[layer]["bucket_bytes"]) for layer in _LAYERS},
+            "cur": {layer: _value(layers[layer]["live_bytes"]) for layer in _LAYERS},
+            "disk_path": layers["gold"]["bucket_bytes"]["path"],
+            "cur_path": layers["gold"]["live_bytes"]["path"],
+        }
+    maint = repro = None
+    if close is not None:
+        ops = close["maintenance_ops"]
+        maint = {
+            "s": _value(close["maintenance_s"]),
+            "ok": _value(ops["succeeded"]),
+            "ops": _value(ops["total"]),
+            "path": close["maintenance_s"]["path"],
+        }
+        reproduce = close["reproduce"]
+        repro = {"s": _value(reproduce["seconds"]) if reproduce["status"] == "ran" else None}
+    funnel_cells = cards["funnel"]
+    funnel = None
+    if all(_value(funnel_cells[name]) is not None for name in _FUNNEL_FIELDS):
+        funnel = {name: _value(funnel_cells[name]) for name in _FUNNEL_FIELDS}
+        funnel["path"] = _parent(funnel_cells["alerts"])
+    model = cards["model"]
+    train = None
+    if _value(model["trained"]) is not None or _value(model["promoted"]) is not None:
+        train = {
+            "trained": _value(model["trained"]),
+            "promoted": _value(model["promoted"]),
+            "reason": _value(model["reason"]),
+            "ap_c": _value(model["ap_challenger"]),
+            "ap_p": _value(model["ap_production"]),
+            "ver": _value(model["version_in_production"]),
+            "pos": _value(model["positives"]),
+            "units": _value(model["units"]),
+            "path": _parent(model["promoted"]),
+        }
+    gates = it["gates"]
+    return {
+        "k": _value(it["k"]),
+        "month": _value(it["newest_month"]),
+        "hist": _value(it["history_rows"]),
+        "hist_path": it["history_rows"]["path"],
+        "band": [band["start"], band["end"]],
+        "datagen": [it["datagen"]["start"], it["datagen"]["end"]],
+        "stages": {
+            seg["stage"]: {
+                "s": seg["start"],
+                "e": seg["end"],
+                "secs": _value(seg["seconds"]),
+                "rows": _value(seg["input_rows"]),
+                "status": _value(seg["status"]),
+            }
+            for seg in it["stages"]
+            if seg["start"] is not None
+        },
+        "gates": {"at": gates["at"], "status": _value(gates["status"])},
+        "inv": {
+            "s": inv["start"],
+            "e": inv["end"],
+            "run": _value(inv["sessions_run"]),
+            "req": _value(inv["sessions_requested"]),
+        },
+        "close": None if close is None else {"s": close["start"], "e": close["end"]},
+        "maint": maint,
+        "repro": repro,
+        "store": store,
+        "funnel": funnel,
+        "train": train,
+        "ml": {"v": _value(cards["alerts_ml"]), "path": cards["alerts_ml"]["path"]},
+        "mlonly": {
+            "v": _value(cards["ml_only_escalations"]),
+            "path": cards["ml_only_escalations"]["path"],
+        },
+    }
+
+
+def _view(data: Mapping[str, Any]) -> dict[str, Any]:
+    """The compact form of the data block the page script draws."""
+    iterations = [v for v in (_view_iteration(it) for it in data["iterations"]) if v is not None]
+    failed = _value(data["loop"]["failed_iteration"])
+    if failed is not None and not isinstance(failed, Mapping):
+        failed = {"iteration": failed, "reason": None}
+    return {
+        "run_id": data.get("run_id"),
+        "duration": _value(data["duration"]) or 0.0,
+        "status": _value(data["loop"]["status"]),
+        "failed": failed,
+        "iterations": iterations,
+        "bench": [[w["start"], w["end"]] for w in data["run_end"]["benchmark"]["windows"]],
+        "figures": max(
+            1,
+            min(_MAX_FIGURES, max((it["inv"]["req"] or 0 for it in iterations), default=0))
+            or _MAX_FIGURES,
+        ),
+    }
+
+
+def _clock(seconds: float) -> str:
+    n = int(seconds)
+    h, rest = divmod(n, 3600)
+    return f"{h}:{rest // 60:02d}:{rest % 60:02d}" if h else f"{rest // 60}:{rest % 60:02d}"
+
+
+def _rows(n: Any) -> str:
+    if not isinstance(n, (int, float)):
+        return "NR"
+    return f"{n / 1e6:.2f}M" if n >= 1e6 else f"{n / 1e3:.1f}K" if n >= 1e3 else str(int(n))
+
+
+def _chip(i: int, it: Mapping[str, Any]) -> str:
+    maint = it.get("maint") or {}
+    short = maint.get("ops") is not None and (maint.get("ok") or 0) < maint["ops"]
+    notes = []
+    if short:
+        notes.append(f"maintenance {maint.get('ok')} of {maint['ops']} operations")
+    if it.get("store") is None:
+        notes.append("storage not measured")
+    cls = "chip warn" if notes else "chip"
+    title = f' title="{escape("; ".join(notes))}"' if notes else ""
+    return (
+        f'<button type="button" class="{cls}" data-i="{i}"{title}>'
+        f"<b>k{escape(str(it.get('k')))}</b><span>{escape(str(it.get('month') or 'NR'))}</span>"
+        f"<span>{_rows(it.get('hist'))} rows</span><i></i></button>"
+    )
+
+
+#: Styles the Training tab (reports/loop_training.py) builds on.
 _LOOP_CSS = """
 #lb-replay.loop .strip{display:flex;gap:6px;overflow-x:auto;padding:10px 12px 12px;position:relative}
 #lb-replay.loop .it{flex:0 0 78px;display:flex;flex-direction:column;gap:3px;padding:6px;text-align:left;color:#1c332c;background:#fbfcfa;border:1px solid #dce5de;border-radius:9px}
@@ -603,375 +797,360 @@ _LOOP_CSS = """
 #lb-replay.loop .execstrip{--xn:4}
 """
 
+_DIAGRAM_CSS = """
+#lb-replay.loop {--bg:#0d1614;--panel:#14211e;--line:#2a3b36;--ink:#e6eee9;--mut:#8da199;--flow:#5fd39a;--spark:#f08a4b;--bad:#ff6b5e;background:var(--bg);color:var(--ink);border-radius:16px;padding:16px 18px 18px;font:15px/1.45 "Inter",system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
+#lb-replay.loop * {box-sizing:border-box;min-width:0}
+#lb-replay.loop .hd {display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:12px;margin-bottom:12px}
+#lb-replay.loop h1 {font-size:clamp(22px,2.6vw,32px);line-height:1.05;margin:0;color:var(--ink)}
+#lb-replay.loop h1 small {display:block;font-size:13px;font-weight:500;color:var(--mut);margin-top:6px}
+#lb-replay.loop button {font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 14px;min-height:40px;cursor:pointer}
+#lb-replay.loop button:hover {border-color:#3f5a52}
+#lb-replay.loop button:focus-visible {outline:2px solid var(--flow);outline-offset:2px}
+#lb-replay.loop .rail {display:flex;gap:6px;overflow-x:auto;padding:4px 0 10px}
+#lb-replay.loop .chip {flex:1 0 74px;border-radius:10px;padding:7px 9px 8px;position:relative;text-align:left;min-height:0}
+#lb-replay.loop .chip b {font-size:15px}
+#lb-replay.loop .chip span {display:block;font-size:12px;color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap}
+#lb-replay.loop .chip i {position:absolute;left:0;bottom:0;height:3px;background:var(--flow);border-radius:0 0 0 10px;width:0}
+#lb-replay.loop .chip.done i {width:100%;background:#3a7f60;border-radius:0 0 10px 10px}
+#lb-replay.loop .chip.cur {border-color:var(--flow);background:#173027}
+#lb-replay.loop .chip.fail {border-color:var(--bad);background:#2a1514}
+#lb-replay.loop .chip.fail b {color:var(--bad)}
+#lb-replay.loop .chip.warn::after {content:"";position:absolute;top:8px;right:9px;width:7px;height:7px;border-radius:50%;background:#f2c14e}
+#lb-replay.loop .stage {background:radial-gradient(ellipse at 50% 30%,#172a25 0%,var(--bg) 75%);border:1px solid var(--line);border-radius:14px}
+#lb-replay.loop svg.dia {display:block;width:100%;height:auto}
+#lb-replay.loop .now {display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;padding:10px 16px;border-top:1px solid var(--line);font-size:15px}
+#lb-replay.loop .now b {color:var(--flow);font-weight:600}
+#lb-replay.loop .clk {color:var(--mut);font-variant-numeric:tabular-nums}
+#lb-replay.loop .banner {display:none;margin:10px 16px 14px;padding:10px 14px;border:1px solid var(--bad);background:#2a1514;border-radius:10px;color:#ffd6d1;font-size:14px}
+#lb-replay.loop .banner.show {display:block}
+#lb-replay.loop .banner b {color:var(--bad)}
+#lb-replay.loop .banner summary {cursor:pointer;color:var(--mut);margin-top:4px}
+#lb-replay.loop .banner code {font-size:12px;white-space:pre-wrap;word-break:break-word}
+#lb-replay.loop .counters {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-top:10px}
+#lb-replay.loop .ct {background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+#lb-replay.loop .ct label {display:block;font-size:12px;color:var(--mut)}
+#lb-replay.loop .ct strong {display:block;font-size:clamp(18px,2vw,28px);font-variant-numeric:tabular-nums;line-height:1.15;white-space:nowrap}
+#lb-replay.loop .ct span {font-size:12px;color:var(--mut)}
+#lb-replay.loop .ct.flash strong {color:var(--flow)}
+#lb-replay.loop .ctrl {display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px}
+#lb-replay.loop .ctrl input {flex:1;min-width:160px;accent-color:var(--flow)}
+#lb-replay.loop .node rect {fill:#15241f;stroke:#35514a;stroke-width:1.5}
+#lb-replay.loop .node text {fill:var(--ink);font-size:14px;font-weight:600;text-anchor:middle}
+#lb-replay.loop .node text.sub {fill:var(--mut);font-size:11.5px;font-weight:500}
+#lb-replay.loop .node.spark rect {stroke:#8a5a3c}
+#lb-replay.loop .node.on rect {stroke:var(--flow);stroke-width:2.5;filter:url(#rp-glow)}
+#lb-replay.loop .node.spark.on rect {stroke:var(--spark)}
+#lb-replay.loop .node.bad rect {stroke:var(--bad);stroke-width:2.5}
+#lb-replay.loop .node.case rect {stroke:#6b5a2c}
+#lb-replay.loop .node.case.on rect {stroke:#f2c14e;stroke-width:2.5;filter:url(#rp-glow)}
+#lb-replay.loop .node.case text.sub {fill:#f2c14e;font-size:13px;font-weight:600}
+#lb-replay.loop .node.sar rect {fill:#241a10}
+#lb-replay.loop .edge {fill:none;stroke:#2d433c;stroke-width:3;stroke-linecap:round}
+#lb-replay.loop .edge.on {stroke:#3b6b58}
+#lb-replay.loop .edge.fb {stroke-dasharray:5 6}
+#lb-replay.loop .edge.hid {opacity:0;transition:opacity .3s}
+#lb-replay.loop .edge.hid.on {opacity:1}
+#lb-replay.loop .pill rect {fill:#24170f;stroke:#8a5a3c;stroke-width:1.2}
+#lb-replay.loop .pill text {fill:#f6c6a8;font-size:12px;font-weight:600;text-anchor:middle}
+#lb-replay.loop .pill text.s {fill:var(--mut);font-weight:500;font-size:11px}
+#lb-replay.loop .pill.on rect {fill:#3a2414;stroke:var(--spark);filter:url(#rp-glow)}
+#lb-replay.loop .pill.on text {fill:#fff}
+#lb-replay.loop .pill.bad rect {stroke:var(--bad)}
+#lb-replay.loop .pill.bad text.s {fill:var(--bad)}
+#lb-replay.loop .pill.trino rect {fill:#13261e;stroke:#3d6b58}
+#lb-replay.loop .pill.trino text {fill:#bfe9d2}
+#lb-replay.loop .pill.trino.on rect {fill:#173a2b;stroke:var(--flow)}
+#lb-replay.loop .tank .body, #lb-replay.loop .tank .lid {stroke:#3d5650;stroke-width:1.5}
+#lb-replay.loop .tank.on .lid {stroke:var(--flow)}
+#lb-replay.loop .tank.on .body {stroke:var(--flow);stroke-width:2.5;filter:url(#rp-glow)}
+#lb-replay.loop .tank text {fill:var(--ink);font-size:15px;font-weight:700;text-anchor:middle}
+#lb-replay.loop .tank text.sub {fill:var(--mut);font-size:12px;font-weight:500}
+#lb-replay.loop .who circle {fill:#22332e;stroke:#3d5650}
+#lb-replay.loop .who.on circle {fill:var(--flow);stroke:var(--flow)}
+#lb-replay.loop .gate circle {fill:#15241f;stroke:#3d5650;stroke-width:1.5}
+#lb-replay.loop .gate text {font-size:13px;text-anchor:middle;fill:var(--mut);font-weight:700}
+#lb-replay.loop .gate path {fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+#lb-replay.loop .gate.pass circle {stroke:var(--flow);fill:#173a2b}
+#lb-replay.loop .gate.pass path {stroke:var(--flow)}
+#lb-replay.loop .gate.fail circle {stroke:var(--bad)}
+#lb-replay.loop .gate.fail path {stroke:var(--bad)}
+#lb-replay.loop .lbl {fill:var(--mut);font-size:11px;text-anchor:middle}
+#lb-replay.loop .flag line {stroke:#b9a7ff;stroke-width:1.6}
+#lb-replay.loop .flag path {fill:#b9a7ff}
+#lb-replay.loop .flag {transform-box:fill-box;transform-origin:0 100%}
+#lb-replay.loop .flag.pop {animation:lb-loop-pop .6s ease-out}
+#lb-replay.loop .flag.on path {filter:url(#rp-glow)}
+#lb-replay.loop .flag.on line {stroke:#e3dcff}
+#lb-replay.loop .score text {font-size:11px;fill:var(--mut)}
+#lb-replay.loop .score .lb {text-anchor:end}
+#lb-replay.loop .score .track {fill:#1b2b26}
+#lb-replay.loop .score .v {fill:var(--ink);font-variant-numeric:tabular-nums}
+#lb-replay.loop .score .verdict {font-size:12px;font-weight:700;fill:#8da199}
+#lb-replay.loop .score .verdict.win {fill:var(--flow)}
+#lb-replay.loop .tok rect {fill:#173a2b;stroke:var(--flow);stroke-width:1.5;filter:url(#rp-glow)}
+#lb-replay.loop .tok text {fill:#fff;font-size:11px;font-weight:700;text-anchor:middle}
+@keyframes lb-loop-pop {0%{transform:scale(0)}70%{transform:scale(1.4)}100%{transform:scale(1)}}
+@media (max-width:900px) {#lb-replay.loop .counters {grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (prefers-reduced-motion:reduce) {#lb-replay.loop .dots {display:none}}
+"""
 
-def _window_of(it: Mapping[str, Any]) -> tuple[float, float] | None:
-    """The iteration's window on the run clock: its band, or when the band is
-    not recorded the extent of whatever else the iteration has a window for."""
-    band = it.get("band") or {}
-    if band.get("start") is not None and band.get("end") is not None:
-        return float(band["start"]), float(band["end"])
-    spans = [it.get("datagen"), it.get("investigators"), it.get("close"), *it.get("stages", [])]
-    starts = [s["start"] for s in spans if isinstance(s, Mapping) and s.get("start") is not None]
-    ends = [s["end"] for s in spans if isinstance(s, Mapping) and s.get("end") is not None]
-    if not starts or not ends:
-        return None
-    return float(min(starts)), float(max(ends))
-
-
-def _stage_colors() -> dict[str, str]:
-    from lakebench.reports.generator import ReportGenerator as G
-
-    colors = {
-        name: G._STAGE_COLORS.get(key, "#94a3b8") for name, key in G._LOOP_STAGE_COLORS.items()
-    }
-    colors["datagen"] = G._STAGE_COLORS["datagen"]
-    colors.update(_MEASURE_COLORS)
-    return colors
-
-
-def _bar(
-    x0: float,
-    x1: float,
-    y: int,
-    h: int,
-    fill: str,
-    title: str,
-    span: tuple[float, float],
-) -> str:
-    """One rect of a column's Gantt, placed by its share of the iteration window."""
-    lo, hi = span
-    width = max(hi - lo, 1e-9)
-    a = min(max((x0 - lo) / width, 0.0), 1.0) * 100
-    b = min(max((x1 - lo) / width, 0.0), 1.0) * 100
-    return (
-        f'<rect x="{a:.2f}" y="{y}" width="{max(b - a, 1.2):.2f}" height="{h}" fill="{fill}">'
-        f"<title>{escape(title)}</title></rect>"
-    )
-
-
-def _column(i: int, it: Mapping[str, Any], colors: Mapping[str, str]) -> str:
-    window = _window_of(it)
-    k = (it.get("k") or {}).get("value")
-    month = (it.get("newest_month") or {}).get("value")
-    rows = (it.get("history_rows") or {}).get("value")
-    status = (it.get("status") or {}).get("value")
-    parts: list[str] = []
-    if window is not None:
-        d = it.get("datagen") or {}
-        if d.get("start") is not None and d.get("end") is not None:
-            parts.append(
-                _bar(
-                    d["start"],
-                    d["end"],
-                    2,
-                    14,
-                    colors["datagen"],
-                    f"datagen {d['end'] - d['start']:.0f} s",
-                    window,
-                )
-            )
-        for seg in it.get("stages", []):
-            if seg.get("start") is None or seg.get("end") is None:
-                continue
-            failed = (seg.get("status") or {}).get("value") == "fail"
-            parts.append(
-                _bar(
-                    seg["start"],
-                    seg["end"],
-                    2,
-                    14,
-                    _FAIL_COLOR if failed else colors.get(seg["stage"], "#94a3b8"),
-                    f"{seg['stage']}{' (failed)' if failed else ''} {seg['end'] - seg['start']:.0f} s",
-                    window,
-                )
-            )
-        gates_at = (it.get("gates") or {}).get("at")
-        if gates_at is not None:
-            parts.append(_bar(gates_at, gates_at, 0, 18, colors["gates"], "gates", window))
-        for key, label in (("investigators", "investigators"), ("close", "period close")):
-            block = it.get(key) or {}
-            if block.get("start") is not None and block.get("end") is not None:
-                parts.append(_bar(block["start"], block["end"], 19, 5, colors[key], label, window))
-        skipped = [s["stage"] for s in it.get("skipped", [])]
-        if skipped:
-            parts.append(
-                '<rect x="0" y="26" width="100" height="4" fill="url(#rp-hatch)">'
-                f"<title>skipped: {escape(', '.join(skipped))}</title></rect>"
-            )
-    gantt = (
-        '<div class="gantt"><svg viewBox="0 0 100 30" preserveAspectRatio="none" '
-        f'aria-hidden="true">{"".join(parts)}</svg><i></i></div>'
-    )
-    cls = "it fail" if status not in (None, "pass") else "it"
-    bs = "" if window is None else f"{window[0]:.2f}"
-    be = "" if window is None else f"{window[1]:.2f}"
-    label = f"#{k}" if k is not None else f"#{i + 1}"
-    return (
-        f'<button type="button" class="{cls}" data-it="{i}" data-bs="{bs}" data-be="{be}">'
-        f"<b>{escape(str(label))}</b>{gantt}"
-        f"<span>{escape(str(month) if month else 'NR')}</span>"
-        f"<span>{'NR' if rows is None else f'{rows / 1e6:.1f}M'}</span></button>"
-    )
-
-
-def _art(color: str) -> str:
-    return (
-        '<svg viewBox="0 0 200 95" aria-hidden="true">'
-        f'<rect x="20" y="38" width="160" height="20" rx="6" fill="{color}" opacity=".28"/>'
-        f'<rect class="pf" x="20" y="38" width="0" height="20" rx="6" fill="{color}"/></svg>'
-    )
-
-
-def _clock(seconds: float) -> str:
-    n = int(seconds)
-    h, rest = divmod(n, 3600)
-    return f"{h}:{rest // 60:02d}:{rest % 60:02d}" if h else f"{rest // 60}:{rest % 60:02d}"
-
-
-_XBOXES = (
-    ("Rows", "bronze-verify"),
-    ("Alerts", "gold-finalize"),
-    ("ML alerts", "ml-detect"),
-    ("Escalations", "gold-finalize"),
-    ("Pending", "gold-finalize"),
-    ("ML-only escalations", "gold-finalize"),
-    ("Model", "train"),
-    ("Storage", ""),
+_SVG_DEFS = (
+    '<filter id="rp-glow" x="-40%" y="-40%" width="180%" height="180%">'
+    '<feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/>'
+    '<feMergeNode in="SourceGraphic"/></feMerge></filter>'
+    '<linearGradient id="rp-gbr" x1="0" x2="1"><stop offset="0" stop-color="#8a5229"/>'
+    '<stop offset=".5" stop-color="#d08a55"/><stop offset="1" stop-color="#8a5229"/></linearGradient>'
+    '<linearGradient id="rp-gsi" x1="0" x2="1"><stop offset="0" stop-color="#7d8893"/>'
+    '<stop offset=".5" stop-color="#dbe2e8"/><stop offset="1" stop-color="#7d8893"/></linearGradient>'
+    '<linearGradient id="rp-ggo" x1="0" x2="1"><stop offset="0" stop-color="#a77d1c"/>'
+    '<stop offset=".5" stop-color="#f3cd5e"/><stop offset="1" stop-color="#a77d1c"/></linearGradient>'
+    '<marker id="rp-ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" '
+    'orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3d5650"/></marker>'
 )
 
 _LOOP_JS = r"""
 (function(){
-var el=document.getElementById('lb-replay-data');if(!el)return;
-var D=JSON.parse(el.textContent),root=document.getElementById('lb-replay'),CO=JSON.parse(root.dataset.colors);
-var T=D.duration.value,IT=D.iterations,N=IT.length,t=0,playing=false,speed=1,last=0,sel=null,cur=-1,curve=0;
-function $(s){return root.querySelector(s)}
-function all(s){return [].slice.call(root.querySelectorAll(s))}
-var COLS=all('.it'),CARDS=all('.step'),XB=all('.xbox'),NAV=all('[data-curve]');
-if(!COLS.length)return;
-var BS=COLS.map(function(c){return c.dataset.bs===''?null:+c.dataset.bs}),BE=COLS.map(function(c){return c.dataset.be===''?null:+c.dataset.be});
-var KEYS=['datagen','bronze-verify','silver-build','ml-detect','gold-finalize','gates','tag','train','investigators','close'];
-var LBL={datagen:'datagen seconds',gates:'gates',investigators:'sessions',close:'maintenance'};
-function fmtT(x){x=Math.max(0,Math.round(x));var h=Math.floor(x/3600),m=Math.floor(x%3600/60),s=x%60,p=function(n){return (n<10?'0':'')+n};return h?h+':'+p(m)+':'+p(s):p(m)+':'+p(s)}
-function num(n){return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g,',')}
-function compact(n){n=Math.round(n);var u=[[1e9,'B'],[1e6,'M'],[1e3,'K']];
- for(var i=0;i<u.length;i++){if(n>=u[i][0]){var x=n/u[i][0];if(x.toFixed(1)==='1000.0'&&i>0)return '1.0'+u[i-1][1];return x.toFixed(1)+u[i][1]}}
- return String(n)}
-function fmtS(x){return x<10?x.toFixed(1)+' s':Math.round(x)+' s'}
-function fmtV(v){return v>=1000?compact(v):v.toFixed(2)}
-function fmtB(b){return b>=1e9?(b/1e9).toFixed(1)+' GB':(b/1e6).toFixed(1)+' MB'}
-function ref(c){return c&&c.path?c.path+' | '+c.basis:''}
-function seg(it,k){for(var i=0;i<it.stages.length;i++)if(it.stages[i].stage===k)return it.stages[i];return null}
-function skipText(it,k){var a=it.skipped||[];for(var i=0;i<a.length;i++)if(a[i].stage===k)return 'skipped: '+(a[i].reason.value==null?'NR':a[i].reason.value);return null}
-function absentText(it,k){return it.has_record?(skipText(it,k)||'not run'):'no iteration record'}
-function info(it,k){
- var o={s:null,e:null,absent:null,text:'NR',label:LBL[k]||'input rows',tip:'',bad:false,secs:null,sub:''},g;
- if(k==='datagen'){var d=it.datagen;o.s=d.start;o.e=d.end;
-  if(d.start!=null){o.secs=d.end-d.start;o.text=fmtS(o.secs);o.tip=d.path+' | derived: end minus start of the recorded datagen window'}
-  else{o.tip=d.path+' | '+d.basis;if(!it.has_record)o.absent='no iteration record'}return o}
- if(k==='gates'){if(!it.has_record){o.absent='no iteration record';return o}g=it.gates;
-  if(g.at==null){o.absent='not run';return o}o.s=o.e=g.at;o.secs=g.seconds.value;
-  o.text=g.status.value==null?'NR':String(g.status.value);o.bad=g.status.value==='fail';o.tip=ref(g.status)+' | window: '+g.basis;return o}
- if(k==='investigators'){if(!it.has_record){o.absent='no iteration record';return o}g=it.investigators;o.s=g.start;o.e=g.end;
-  if(g.start==null&&g.reason&&g.reason.value!=null){o.absent='skipped: '+g.reason.value;return o}
-  var run=g.sessions_run.value,req=g.sessions_requested.value;
-  o.text=run==null?'NR':run+(req==null?'':' of '+req);o.sub=g.p50_s.value==null?'':' · p50 '+fmtS(g.p50_s.value);
-  o.secs=g.start==null?null:g.end-g.start;o.tip=ref(g.sessions_run);return o}
- if(k==='close'){if(!it.has_record){o.absent='no iteration record';return o}g=it.close;
-  if(g==null){o.absent='not run';return o}o.s=g.start;o.e=g.end;o.secs=g.end-g.start;
-  var m=g.maintenance_s;o.text=m.value==null?'NR':fmtS(m.value);var r=g.reproduce,rt;
-  rt=r.status==='ran'?'reproduce '+fmtS(r.seconds.value):r.status==='skipped'?'reproduce skipped: '+(r.reason.value==null?'NR':r.reason.value):'reproduce NR';
-  o.sub=' · '+rt;o.tip=ref(m);return o}
- g=seg(it,k);if(!g){o.absent=absentText(it,k);return o}
- o.s=g.start;o.e=g.end;o.secs=g.seconds.value;
- if(g.status.value==='fail'){o.bad=true;o.text='failed';o.sub=g.reason&&g.reason.value?' · '+g.reason.value:'';o.tip=ref(g.status)+(g.reason?' | reason: '+ref(g.reason):'');return o}
- var ir=g.input_rows;o.text=ir.value==null?'NR':compact(ir.value);o.tip=ref(ir)+(ir.value==null?'':' | '+num(ir.value));return o}
-function cstate(o,i){
- if(o.absent!=null)return 'absent';
- if(o.s==null||o.e==null)return BE[i]!=null&&t>=BE[i]?'done':'waiting';
- return t<o.s?'waiting':t>=o.e?'done':'running'}
-function iterAt(){var c=0;for(var i=0;i<N;i++)if(BS[i]!=null&&BS[i]<=t)c=i;return c}
-function stateText(ci){
- var f=null,l=null;for(var i=0;i<N;i++)if(BS[i]!=null){if(f===null)f=i;l=i}
- if(f===null)return '';
- if(t<BS[f])return 'before the loop';
- if(ci===l&&BE[l]!=null&&t>=BE[l]){var re=D.run_end,w=re.benchmark.windows;
-  for(var j=0;j<w.length;j++)if(t>=w[j].start&&t<w[j].end)return 'run end: benchmark window';
-  if(re.cleanup.start!=null&&t>=re.cleanup.start&&t<re.cleanup.end)return 'run end: cleanup';
-  return 'after the last iteration'}
- return ''}
-function xval(it,j){var c=it.cards,v;
- if(!c)return{text:'NR',tip:''};
- var cells=[c.rows,c.alerts_total,c.alerts_ml,c.escalations,c.pending,c.ml_only_escalations];
- if(j<6){v=cells[j];return{text:v.value==null?'NR':compact(v.value),tip:ref(v)+(v.value==null?'':' | '+num(v.value))}}
- if(j===6){var m=c.model,p=m.promoted;
-  if(p.value==null)return{text:'NR',tip:ref(p)};
-  var tx=p.value?'promoted '+(m.version_in_production.value==null?'':m.version_in_production.value):'not promoted';
-  return{text:tx,tip:ref(p)+(m.reason.value?' | reason: '+m.reason.value:'')}}
- var s=c.storage;if(s.unknown!=null)return{text:'NR',tip:'storage unknown: '+s.unknown};
- var tot=0,ok=true;['bronze','silver','gold'].forEach(function(l){var b=s.layers[l].physical_bytes.value;if(b==null)ok=false;else tot+=b});
- return{text:ok?fmtB(tot):'NR',tip:'sum of the physical bytes of bronze, silver and gold | '+ref(s.layers.bronze.physical_bytes)}}
-function curvePts(name){var out=[];for(var i=0;i<N;i++){var c=IT[i].cards;if(!c||BE[i]==null)continue;var h=c.headline[name];if(h&&h.value!=null)out.push({x:BE[i],v:h.value,c:h})}return out}
-var CV=D.curve_names.map(curvePts);
-var STO=[];for(var i=0;i<N;i++){var c=IT[i].cards;if(!c||BE[i]==null||c.storage.unknown!=null)continue;
- var L=c.storage.layers;if(L.bronze.physical_bytes.value==null||L.silver.physical_bytes.value==null||L.gold.physical_bytes.value==null)continue;
- STO.push({x:BE[i],b:L.bronze.physical_bytes.value,s:L.silver.physical_bytes.value,g:L.gold.physical_bytes.value,c:L.gold.physical_bytes})}
-var SMAX=1;STO.forEach(function(p){SMAX=Math.max(SMAX,p.b,p.s,p.g)});
-function X(x){return 5+590*x/T}
-function frame(o){var cx=X(t);return '<rect width="600" height="80" fill="#f4f8f4"/>'+o+'<line x1="'+cx+'" x2="'+cx+'" y1="2" y2="78" stroke="#277353" stroke-width="2" stroke-dasharray="3 3"/>'}
-function drawCurve(){
- var pts=CV[curve],mx=1,d='',dots='',lastp=null;pts.forEach(function(p){mx=Math.max(mx,p.v)});
- pts.forEach(function(p){if(p.x>t)return;var x=X(p.x),y=73-p.v/mx*61;d+=(d?'L':'M')+x.toFixed(1)+','+y.toFixed(1);dots+='<circle cx="'+x.toFixed(1)+'" cy="'+y.toFixed(1)+'" r="2.4" fill="#37876d"/>';lastp=p});
- $('#rp-cplot').innerHTML=frame((d?'<path d="'+d+'" fill="none" stroke="#37876d" stroke-width="2.5" stroke-linejoin="round"/>':'')+dots);
- var v=$('#rp-cval');v.textContent=lastp?fmtV(lastp.v):'-';v.title=lastp?ref(lastp.c):''}
-function stepPath(key,col){
- var d='',prev=null;for(var i=0;i<STO.length;i++){var p=STO[i];if(p.x>t)break;var x=X(p.x),y=73-p[key]/SMAX*61;
-  d+=prev===null?'M'+x.toFixed(1)+','+y.toFixed(1):'L'+x.toFixed(1)+','+prev.toFixed(1)+'L'+x.toFixed(1)+','+y.toFixed(1);prev=y}
- if(prev!==null)d+='L'+X(t).toFixed(1)+','+prev.toFixed(1);
- return d?'<path d="'+d+'" fill="none" stroke="'+col+'" stroke-width="2.5" stroke-linejoin="round"/>':''}
-function drawStorage(){
- $('#rp-splot').innerHTML=frame(stepPath('b',CO.bronze)+stepPath('s',CO.silver)+stepPath('g',CO.gold));
- var lastp=null;STO.forEach(function(p){if(p.x<=t)lastp=p});
- var v=$('#rp-sval');v.textContent=lastp?fmtB(lastp.b+lastp.s+lastp.g)+' physical':'-';v.title=lastp?'sum of the physical bytes of bronze, silver and gold | '+ref(lastp.c):''}
+var root=document.getElementById('lb-replay'),src=document.getElementById('lb-replay-data');if(!root||!src)return;
+var R=JSON.parse(src.textContent),IT=R.iterations,T=R.duration;if(!IT.length)return;
+var NS='http://www.w3.org/2000/svg';
+function Q(id){return root.querySelector('#rp-'+id)}
+function esc(s){return String(s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+function el(tag,attrs,parent){var e=document.createElementNS(NS,tag);for(var k in attrs)e.setAttribute(k,attrs[k]);if(parent)parent.appendChild(e);return e}
+// geometry
+var EDGES={db:'M130,320 H253',bs:'M347,320 H513',sg:'M607,320 H803',
+ sm:'M578,265 Q596,170 651,170',mg:'M759,170 Q850,170 850,252',tt:'M800,74 H761',tm:'M705,96 V142',
+ gq:'M897,320 H956',qi:'M1054,320 H1078',
+ mb:'M1005,344 V440 Q1005,455 990,455 H372 Q358,455 358,440 V380 Q358,372 348,372',
+ ms:'M1005,344 V440 Q1005,455 990,455 H632 Q618,455 618,440 V380 Q618,372 608,372',
+ mx:'M1005,344 V440 Q1005,455 990,455 H922 Q908,455 908,440 V380 Q908,372 898,372',
+ ga:'M850,440 V482',ac:'M902,505 H936',cs:'M1040,505 H1084'};
+var MAINT=['mb','ms','mx'],CASE=['ga','ac','cs'];
+var TANKS={bronze:[300,'Bronze','rp-gbr'],silver:[560,'Silver','rp-gsi'],gold:[850,'Gold','rp-ggo']};
+var PILLS={'bronze-verify':[192,285,'bronze verify',''],'silver-build':[430,285,'silver build',''],'gold-finalize':[705,285,'gold finalize',''],maint:[1005,262,'maintenance',' trino']};
+var BOXES={datagen:[20,282,110,76,'Datagen','Rust → S3',''],
+ 'ml-detect':[651,146,108,50,'ML detect','no model yet',' spark'],tag:[800,52,100,44,'Tag','',' spark'],train:[653,52,104,44,'Train','',' spark'],
+ trino:[956,296,98,48,'Trino','query engine',''],
+ alerts:[800,482,102,46,'Alerts','',' case'],cases:[938,482,102,46,'Cases','',' case'],sars:[1086,482,104,46,'SARs filed','',' case sar']};
+var FLOW={datagen:['db'],'bronze-verify':['db'],'silver-build':['bs'],'ml-detect':['sm','mg'],'gold-finalize':['sg','ga','ac','cs'],
+ tag:[],train:['tt'],investigators:['gq','qi'],maint:MAINT,repro:['gq'],measure:[],bench:['gq']};
+var gE=Q('edges'),gN=Q('nodes'),gD=Q('dots'),EP={},NODE={},PILL={},TANK={},WHO=[],k;
+for(k in EDGES)EP[k]=el('path',{d:EDGES[k],'class':'edge'+(k==='tm'?' fb':'')+(MAINT.indexOf(k)>=0?' fb hid':''),'marker-end':'url(#rp-ar)'},gE);
+for(k in BOXES){var B=BOXES[k],isCase=B[6].indexOf('case')>=0,g=el('g',{'class':'node'+B[6]},gN);el('rect',{x:B[0],y:B[1],width:B[2],height:B[3],rx:10},g);
+ var tt=el('text',{x:B[0]+B[2]/2,y:B[1]+(B[5]||isCase?B[3]/2-2:B[3]/2+5)},g);tt.textContent=B[4];
+ if(B[5]||isCase){el('text',{x:B[0]+B[2]/2,y:B[1]+B[3]/2+15,'class':'sub'},g).textContent=B[5]}
+ if(isCase)el('title',{},g);NODE[k]=g}
+var BOT=380,HMAX=118,HMIN=60,RX=45,RY=10;
+function cyl(cx,top){return 'M'+(cx-RX)+','+top+' V'+BOT+' A'+RX+','+RY+' 0 0 0 '+(cx+RX)+','+BOT+' V'+top}
+for(k in TANKS){var A=TANKS[k],tg=el('g',{'class':'tank'},gN);
+ TANK[k]={g:tg,cx:A[0],h:HMIN,body:el('path',{'class':'body',d:cyl(A[0],BOT-HMIN),fill:'url(#'+A[2]+')'},tg),
+  lid:el('ellipse',{'class':'lid',cx:A[0],cy:BOT-HMIN,rx:RX,ry:RY,fill:'url(#'+A[2]+')'},tg),
+  shade:el('ellipse',{cx:A[0],cy:BOT-HMIN,rx:RX-6,ry:RY-3,fill:'#000',opacity:.18},tg)};
+ el('text',{x:A[0],y:BOT+33},tg).textContent=A[1];TANK[k].sz=el('text',{x:A[0],y:BOT+51,'class':'sub'},tg);TANK[k].tt=el('title',{},tg)}
+for(k in PILLS){var P=PILLS[k],pg=el('g',{'class':'pill'+P[3]},gN);el('rect',{x:P[0]-56,y:P[1]-14,width:112,height:38,rx:19},pg);
+ el('text',{x:P[0],y:P[1]+2},pg).textContent=P[2];PILL[k]={g:pg,b:el('text',{x:P[0],y:P[1]+17,'class':'s'},pg)}}
+var gate=el('g',{'class':'gate'},gN);el('circle',{cx:926,cy:320,r:13},gate);var gateQ=el('text',{x:926,y:325},gate),gateP=el('path',{d:''},gate);
+el('text',{x:926,y:352,'class':'lbl'},gN).textContent='gates';
+var NF=R.figures,cols=Math.min(4,NF),x0=1138-(cols-1)*14;
+for(var i=0;i<NF;i++){var cx=x0+(i%4)*28,cy=i<4?302:346,wg=el('g',{'class':'who'},gN);el('circle',{cx:cx,cy:cy-6,r:7},wg);
+ el('path',{d:'M'+(cx-11)+','+(cy+15)+' q11,-16 22,0',fill:'#22332e',stroke:'#3d5650'},wg);WHO.push(wg)}
+el('text',{x:1138,y:392,fill:'#e6eee9','font-size':14,'font-weight':600,'text-anchor':'middle'},gN).textContent='Investigators';
+var whoSub=el('text',{x:1138,y:409,'class':'lbl','font-size':11.5},gN);
+var modelT=NODE['ml-detect'].querySelector('text.sub');
+var FLAG={};['silver','gold'].forEach(function(l){var o=el('g',{},gN),fg=el('g',{'class':'flag'},o);
+ el('line',{x1:0,y1:-2,x2:0,y2:-26},fg);el('path',{d:'M0,-26 l15,5 l-15,5 z'},fg);FLAG[l]={o:o,g:fg,tt:el('title',{},fg),n:0}});
+var SC=el('g',{'class':'score'},gN),scV=el('text',{x:506,y:44,'class':'verdict'},SC);
+var scRows=[['new',64,'#e0915a'],['prod',82,'#5fd39a']].map(function(r){el('text',{x:536,y:r[1]+4,'class':'lb'},SC).textContent=r[0];
+ el('rect',{x:540,y:r[1]-5,width:60,height:9,rx:2,'class':'track'},SC);
+ return {b:el('rect',{x:540,y:r[1]-5,width:0,height:9,rx:2,fill:r[2]},SC),v:el('text',{x:604,y:r[1]+4,'class':'v'},SC)}});
+var scT=el('title',{},SC);
+var tok=el('g',{'class':'tok'},gN);el('rect',{x:-16,y:-10,width:32,height:20,rx:10},tok);var tokT=el('text',{x:0,y:4},tok);
+// formatting
+function fmtN(n){return n==null?'NR':n>=1e9?(n/1e9).toFixed(2)+'B':n>=1e6?(n/1e6).toFixed(2)+'M':n>=1e3?(n/1e3).toFixed(1)+'K':String(Math.round(n))}
+function fmtB(b){return b==null?'NR':b>=1e9?(b/1e9).toFixed(2)+' GB':(b/1e6).toFixed(1)+' MB'}
+function fmtT(x){x=Math.max(0,Math.round(x));var h=Math.floor(x/3600),m=Math.floor(x%3600/60),s=x%60,p=function(n){return (n<10?'0':'')+n};return (h?h+':'+p(m):m)+':'+p(s)}
+function comma(n){return n==null?'NR':String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g,',')}
+// state
+var t=0,playing=false,last=0,dots=[],spawn={},dn=0,tokS=null,prevT=0,shown={},TOPS={};
+var SPEEDS=[10,30,60,120,300],si=2;
+var STEPS=['datagen','bronze-verify','silver-build','ml-detect','gold-finalize','tag','train','investigators','maint','repro','measure'];
+var FAST={repro:1,measure:1};
+var NOW={datagen:'Datagen writes the new month to S3','bronze-verify':'Spark verifies bronze','silver-build':'Spark builds silver from the new rows',
+ 'ml-detect':'Spark scores silver with the production model','gold-finalize':'Spark assembles gold: alerts, cases, escalations',
+ tag:"Spark tags this period's tables",train:'Spark trains a challenger model',investigators:'Investigator sessions query gold through Trino',
+ maint:'Maintenance on Trino: expire snapshots, remove orphan files',repro:'Reproduce check: read gold as of two periods ago',measure:'Measuring storage on S3'};
+function win(it,k){
+ if(k==='datagen')return it.datagen[0]==null?null:{s:it.datagen[0],e:it.datagen[1]};
+ if(k==='investigators')return it.inv.s==null?null:{s:it.inv.s,e:it.inv.e,secs:it.inv.e-it.inv.s};
+ if(k==='maint'||k==='repro'||k==='measure'){var c=it.close;if(!c)return null;
+  var ms=it.maint&&it.maint.s,rs=it.repro&&it.repro.s,a=c.s,b=Math.min(c.e,a+(ms||0)),d=Math.min(c.e,b+(rs||0));
+  if(k==='maint')return ms==null?null:{s:a,e:b,secs:ms,status:it.maint.ops!=null&&it.maint.ok<it.maint.ops?'fail':'pass'};
+  if(k==='repro')return rs==null?null:{s:b,e:d,secs:rs};
+  return d<c.e?{s:d,e:c.e}:null}
+ var g=it.stages[k];return g?{s:g.s,e:g.e,secs:g.secs,rows:g.rows,status:g.status}:null}
+var MAX={bronze:1,silver:1,gold:1};IT.forEach(function(it){if(it.store)for(var l in MAX)MAX[l]=Math.max(MAX[l],it.store.disk[l]||0)});
+var bands=IT.map(function(it){return it.band[1]-it.band[0]}).sort(function(a,b){return a-b}),MED=bands[Math.floor(bands.length/2)];
+var CHIPS=[].slice.call(root.querySelectorAll('.chip'));
+CHIPS.forEach(function(c){c.onclick=function(){t=c.dataset.i==='end'?T:IT[+c.dataset.i].band[0];dots=[];draw()}});
+function iterAt(){var c=0;for(var i=0;i<IT.length;i++)if(IT[i].band[0]<=t)c=i;return c}
+function latest(ci,get){for(var i=ci;i>=0;i--){var r=get(IT[i]);if(r&&r.at!=null&&t>=r.at&&r.v!=null){r.i=i;return r}}return null}
+function at(it,k){var w=win(it,k);return w?w.e:null}
+var GET={hist:function(it){return {v:it.hist,at:at(it,'bronze-verify'),path:it.hist_path}},
+ alerts:function(it){return it.funnel?{v:it.funnel.alerts,at:at(it,'gold-finalize'),path:it.funnel.path+'.alerts'}:null},
+ ml:function(it){return {v:it.ml.v,at:at(it,'ml-detect'),path:it.ml.path}},
+ sar:function(it){return it.funnel?{v:it.funnel.sars,at:at(it,'gold-finalize'),path:it.funnel.path+'.sars'}:null},
+ mlonly:function(it){return {v:it.mlonly.v,at:at(it,'gold-finalize'),path:it.mlonly.path}},
+ model:function(it){return it.train?{v:it.train.ver,at:at(it,'train'),path:it.train.path+'.version_in_production',promoted:it.train.promoted}:null}};
+function counters(ci){
+ for(var key in GET){var r=latest(ci,GET[key]),box=Q('ct-'+key),s=box.querySelector('strong'),sp=box.querySelector('span');
+  var txt=r?(key==='model'?String(r.v):comma(r.v)):'-';
+  if(shown[key]!==undefined&&shown[key]!==txt){box.classList.add('flash');(function(b){setTimeout(function(){b.classList.remove('flash')},900)})(box)}
+  shown[key]=txt;s.textContent=txt;s.title=r?r.path:'';
+  sp.textContent=!r?'':key==='model'&&r.i===ci?(r.promoted?'promoted at k'+IT[r.i].k:'challenger not promoted'):'as of k'+IT[r.i].k}}
+function tanks(ci){
+ for(var l in TANK){var srcIt=null;for(var i=ci;i>=0;i--){var it=IT[i];if(it.close&&t>=it.close.e&&it.store){srcIt=it;break}}
+  var T2=TANK[l],v=srcIt?srcIt.store.disk[l]:null,live=srcIt?srcIt.store.cur[l]:null;
+  var target=v==null?HMIN:Math.max(HMIN,HMAX*v/MAX[l]);T2.h+=(target-T2.h)*.12;if(Math.abs(target-T2.h)<.3)T2.h=target;
+  var top=BOT-T2.h;T2.body.setAttribute('d',cyl(T2.cx,top));T2.lid.setAttribute('cy',top);T2.shade.setAttribute('cy',top);
+  T2.sz.textContent=v==null?'':fmtB(v);
+  T2.tt.textContent=v==null?'Sizes are measured at the end of each period':l+' at the end of k'+srcIt.k+': '+fmtB(v)+' on S3, '+fmtB(live)+' live table data\n'+srcIt.store.disk_path+'\n'+srcIt.store.cur_path;
+  TOPS[l]=top}
+ EP.sm.setAttribute('d','M578,'+(TOPS.silver-2)+' Q596,170 651,170');EP.mg.setAttribute('d','M759,170 Q850,170 850,'+(TOPS.gold-14));
+ for(var f in FLAG)FLAG[f].o.setAttribute('transform','translate('+(TANK[f].cx-RX+12)+','+TOPS[f]+')')}
 function draw(){
- var ci=iterAt(),it=IT[ci];
- if(ci!==cur){cur=ci;sel=null;COLS.forEach(function(c,i){c.classList.toggle('on',i===ci)});
-  var sc=COLS[ci],st=$('.strip');if(sc)st.scrollLeft=sc.offsetLeft-st.clientWidth/2+sc.offsetWidth/2}
- var w=BS[ci]!=null&&BE[ci]!=null&&BE[ci]>BS[ci]?Math.min(1,Math.max(0,(t-BS[ci])/(BE[ci]-BS[ci]))):0;
- COLS[ci].querySelector('i').style.left=(w*100)+'%';
- var runIx=-1,doneIx=-1;
- var infos=KEYS.map(function(k,j){var o=info(it,k);o.st=cstate(o,ci);if(o.st==='running')runIx=j;if(o.st==='done')doneIx=j;return o});
- var focus=sel!==null?sel:runIx>=0?runIx:doneIx>=0?doneIx:0;
- infos.forEach(function(o,j){
-  var c=CARDS[j],big=c.querySelector('.value strong'),lab=c.querySelector('.value label'),pf=c.querySelector('.pf');
-  c.classList.toggle('current',j===focus);c.classList.toggle('done',o.st==='done');c.classList.toggle('absent',o.st==='absent');c.classList.toggle('bad',o.bad&&o.st==='done');
-  var lbl=LBL[KEYS[j]]||'input rows';
-  if(o.st==='absent'){big.textContent=o.absent.indexOf('skipped')===0?'skipped':o.absent;lab.textContent=o.absent.indexOf('skipped')===0?o.absent:'';big.title=''}
-  else if(o.st==='done'){big.textContent=o.text;lab.textContent=(o.bad?o.sub.slice(3):lbl+o.sub);big.title=o.tip}
-  else if(o.st==='running'){var y=o.secs==null?o.e-o.s:o.secs;big.textContent='-';big.title='';
-   lab.textContent='running, '+Math.round(Math.min(t-o.s,y))+' s of '+Math.round(y)+' s (recorded elapsed)'}
-  else{big.textContent='-';big.title='';lab.textContent=lbl}
-  var f=o.st==='done'?1:o.st==='running'?(t-o.s)/Math.max(1e-9,o.e-o.s):0;
-  if(pf)pf.setAttribute('width',(160*f).toFixed(1))});
- XB.forEach(function(b,j){var x=xval(it,j),stg=b.dataset.stage,at=null,s0=null;
-  if(stg){var g=seg(it,stg);if(g&&g.end!=null){at=g.end;s0=g.start}}
-  if(at==null){at=BE[ci];s0=BS[ci]}
-  var done=at!=null&&t>=at,fr=at==null?0:done?1:(s0==null||t<=s0)?0:(t-s0)/Math.max(1e-9,at-s0);
-  var sv=b.querySelector('strong');sv.textContent=done?x.text:'-';sv.title=done?x.tip:'';
-  b.querySelector('.fill').style.width=(fr*100)+'%';
-  b.querySelector('span').textContent=done?(stg?'recorded at the end of '+stg:'recorded at the iteration end'):(stg?'after '+stg:'at the iteration end')});
- var k=it.k&&it.k.value!=null?it.k.value:ci+1,m=it.newest_month&&it.newest_month.value,hr=it.history_rows&&it.history_rows.value;
- var hd=$('#rp-ithead');hd.textContent='Iteration '+(ci+1)+' of '+N+' · k '+k+' · newest month '+(m||'NR')+' · history '+(hr==null?'NR':(hr/1e6).toFixed(1)+'M rows');
- hd.title=(it.k?ref(it.k):'')+' | '+(it.newest_month?ref(it.newest_month):'')+' | '+(it.history_rows?ref(it.history_rows):'');
- var stx=stateText(ci);
- if(!stx){stx=runIx>=0?'running: '+KEYS[runIx]:'between stages'}
- if(it.has_record&&it.status.value!=null&&it.status.value!=='pass')stx+=' · iteration '+it.status.value+(it.reason&&it.reason.value?': '+it.reason.value:'');
- $('#rp-state').textContent=stx;
- drawCurve();drawStorage();
- $('[data-act=clock]').textContent=fmtT(t)+' / '+fmtT(T);
- $('[data-act=seek]').value=t}
-function tick(now){if(playing){t=Math.max(0,Math.min(T,t+Math.max(0,now-last)/1000*speed));if(t>=T){playing=false;$('[data-act=play]').textContent='Play'}draw()}last=now;requestAnimationFrame(tick)}
-function jump(i){if(i<0||i>=N||BS[i]==null)return;t=BS[i];draw()}
-COLS.forEach(function(c,i){c.onclick=function(){jump(i)}});
-CARDS.forEach(function(c,i){var pick=function(){sel=i;draw()};c.onclick=pick;c.onkeydown=function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();pick()}}});
-NAV.forEach(function(b){b.onclick=function(){curve=+b.dataset.curve;NAV.forEach(function(x){x.classList.toggle('on',x===b)});draw()}});
-$('[data-act=play]').onclick=function(e){if(t>=T)t=0;playing=!playing;last=performance.now();e.currentTarget.textContent=playing?'Pause':'Play'};
-$('[data-act=prev]').onclick=function(){var c=iterAt(),i=c-1;while(i>=0&&BS[i]==null)i--;jump(i)};
-$('[data-act=next]').onclick=function(){var i=iterAt()+1;while(i<N&&BS[i]==null)i++;jump(i)};
-var STEPS=[60,300,900,1800,3600],si=0,want=Math.max(1,T/120);
-STEPS.forEach(function(v,i){if(Math.abs(Math.log(v/want))<Math.abs(Math.log(STEPS[si]/want)))si=i});
-function setSpeed(){speed=STEPS[si];$('[data-act=speed]').textContent=speed+'x real time'}
-setSpeed();
-$('[data-act=speed]').onclick=function(){si=(si+1)%STEPS.length;setSpeed()};
-$('[data-act=restart]').onclick=function(){t=0;sel=null;playing=false;$('[data-act=play]').textContent='Play';draw()};
-var sk=$('[data-act=seek]');sk.max=T;sk.oninput=function(e){t=+e.target.value;draw()};
-draw();requestAnimationFrame(tick);
+ var ci=iterAt(),it=IT[ci],after=t>=IT[IT.length-1].band[1],act=null,actW=null,j,w;
+ if(!after)for(j=0;j<STEPS.length;j++){w=win(it,STEPS[j]);if(w&&t>=w.s&&t<w.e){act=STEPS[j];actW=w;break}}
+ var bench=after&&R.bench.some(function(b){return t>=b[0]&&t<b[1]});
+ NODE.datagen.classList.toggle('on',act==='datagen');
+ ['ml-detect','tag','train'].forEach(function(n){NODE[n].classList.toggle('on',act===n);NODE[n].querySelector('rect').setAttribute('stroke-dasharray',win(it,n)?'':'4 4')});
+ NODE.trino.classList.toggle('on',act==='investigators'||act==='maint'||act==='repro'||bench);
+ for(var p in PILL){var pw=win(it,p),pl=PILL[p],done=pw&&t>=pw.e;pl.g.classList.toggle('on',act===p);pl.g.classList.toggle('bad',!!(done&&pw.status==='fail'));
+  pl.b.textContent=p==='maint'&&done&&pw.status==='fail'?it.maint.ok+' / '+it.maint.ops+' ops':done?Math.round(pw.secs)+' s':act===p?Math.round(t-pw.s)+' s':''}
+ TANK.bronze.g.classList.toggle('on',act==='bronze-verify'||act==='maint');TANK.silver.g.classList.toggle('on',act==='silver-build'||act==='maint');
+ TANK.gold.g.classList.toggle('on',act==='gold-finalize'||act==='repro'||act==='maint');
+ for(var e in EP)EP[e].classList.toggle('on',act?(FLOW[act]||[]).indexOf(e)>=0:bench&&e==='gq');
+ var ga=it.gates,known=ga.at!=null&&t>=ga.at;gate.setAttribute('class','gate'+(known&&ga.status?' '+ga.status:''));
+ gateQ.textContent=known?'':'?';gateP.setAttribute('d',!known?'':ga.status==='pass'?'M920,320 l4,4 l8,-8':'M921,315 l10,10 M931,315 l-10,10');
+ // this period's new alerts, cases and SARs, counted up while gold is assembled
+ var fu=it.funnel,pf=ci>0?IT[ci-1].funnel:null,gw=win(it,'gold-finalize'),fr=!gw||t<gw.s?0:t>=gw.e?1:(t-gw.s)/(gw.e-gw.s);
+ ['alerts','cases','sars'].forEach(function(n){var nd=NODE[n],sub=nd.querySelector('text.sub'),ti=nd.querySelector('title');
+  nd.classList.toggle('on',act==='gold-finalize');
+  if(!fu){sub.textContent=gw&&t>=gw.s?'NR':'';ti.textContent='not recorded';return}
+  var d=fu[n]-(pf?pf[n]:0);sub.textContent=fr>0?'+'+comma(d*fr):'';
+  ti.textContent='k'+it.k+': '+comma(d)+' new, '+comma(fu[n])+' in total\n'+fu.path+'.'+n+(ci===0?'\nThe first period builds gold over the whole history':'')});
+ // tags: one per period, pinned on silver and gold once the tag step ends
+ var nt=0;for(j=0;j<=ci;j++){w=win(IT[j],'tag');if(w&&t>=w.e)nt++}
+ for(var fl in FLAG){var F=FLAG[fl];F.o.style.display=nt?'':'none';
+  if(nt>F.n&&playing){F.g.classList.remove('pop');void F.g.getBBox();F.g.classList.add('pop')}F.n=nt;
+  F.g.classList.toggle('on',act==='tag'||act==='maint');
+  F.tt.textContent=nt+' snapshot'+(nt===1?'':'s')+' of '+fl+' pinned by the loop\'s tags; maintenance does not expire them'}
+ // train: challenger against production, shown once the decision is in
+ var tr=it.train,tw=win(it,'train'),show=!!(tr&&tr.trained&&tw&&t>=tw.e);SC.style.display=show?'':'none';
+ if(show){var sc=function(v){return v==null?0:Math.min(60,v/0.2*60)};
+  scV.textContent=tr.promoted?(tr.ap_p==null?'first model':'promoted'):'kept '+tr.ver;scV.setAttribute('class','verdict'+(tr.promoted?' win':''));
+  scRows[0].b.setAttribute('width',sc(tr.ap_c));scRows[0].v.textContent=tr.ap_c==null?'NR':tr.ap_c.toFixed(3);
+  scRows[1].b.setAttribute('width',sc(tr.ap_p));scRows[1].v.textContent=tr.ap_p==null?'none':tr.ap_p.toFixed(3);
+  scT.textContent='Average precision on '+it.month+': challenger '+tr.ap_c+', production '+(tr.ap_p==null?'none':tr.ap_p)+'\n'+(tr.reason||'')+'\nTrained on '+comma(tr.pos)+' escalated customer-months of '+comma(tr.units)+'\n'+tr.path}
+ if(playing&&tr&&tr.promoted&&tw&&prevT<tw.e&&t>=tw.e)tokS={u:0,ver:tr.ver};prevT=t;
+ // investigators
+ var inv=it.inv,frac=act==='investigators'?(t-inv.s)/(inv.e-inv.s):(inv.e!=null&&t>=inv.e?1:0),lit=inv.run==null?0:Math.ceil(frac*Math.min(NF,inv.run*NF/Math.max(inv.req||inv.run,1)));
+ WHO.forEach(function(wg,i){wg.classList.toggle('on',frac>0&&i<lit)});
+ whoSub.textContent=inv.run==null?'not run':inv.run+' of '+inv.req+' sessions';
+ var mv=latest(ci,GET.model);modelT.textContent=mv?'model '+mv.v:'no model yet';EP.tm.classList.toggle('on',!!mv);
+ tanks(ci);counters(ci);
+ // caption
+ var now;
+ if(t<IT[0].band[0])now=esc('Before the loop: setup');
+ else if(after)now=esc(bench?'Run end: benchmark queries on Trino':R.failed?'Loop stopped':'Run complete');
+ else if(act){var cap=NOW[act],dur=actW.secs!=null?actW.secs:actW.e-actW.s;
+  if(act==='bronze-verify'&&actW.rows)cap+=': '+fmtN(actW.rows)+' rows';
+  if(act==='silver-build'&&actW.rows)cap+=': '+fmtN(actW.rows)+' new rows';
+  if(act==='maint'&&it.maint.ops)cap+=': '+it.maint.ops+' operations';
+  now='<b>'+esc(cap)+'</b> · '+Math.round(t-actW.s)+' s of '+Math.round(dur)+' s'+(FAST[act]?' (sped up)':'')}
+ else now='…';
+ Q('now').innerHTML=now;
+ Q('itclk').textContent=after?'':'k'+it.k+' · '+(it.month||'')+' · '+fmtT(t-it.band[0])+' of '+fmtT(it.band[1]-it.band[0]);
+ CHIPS.forEach(function(c){if(c.dataset.i==='end'){c.classList.toggle('cur',after);return}
+  var i=+c.dataset.i,b=IT[i].band,cur=i===ci&&!after;c.classList.toggle('cur',cur);c.classList.toggle('done',t>=b[1]);
+  c.querySelector('i').style.width=cur?Math.min(100,(t-b[0])/(b[1]-b[0])*100)+'%':''});
+ var fb=Q('banner');
+ if(R.failed&&after){var rs=R.failed.reason==null?'':String(R.failed.reason);fb.classList.add('show');
+  fb.innerHTML='<b>Loop failed at iteration '+esc(R.failed.iteration)+'</b>'+(rs?' · '+esc(rs.split(':')[0].slice(0,120))+'<details><summary>Full error</summary><code>'+esc(rs)+'</code></details>':'');
+  NODE.datagen.classList.add('bad')}
+ else{fb.classList.remove('show');NODE.datagen.classList.remove('bad')}
+ Q('seek').value=t;Q('clk').textContent=fmtT(t)+' / '+fmtT(T);
+ return act||(bench?'bench':null)}
+function rate(act,it){var w=win(it,act),rows=w&&w.rows?w.rows:0;return rows?Math.min(12,2+Math.log10(rows)):act==='maint'?3:4}
+function tick(now){var dt=Math.min(.1,Math.max(0,now-last)/1000);last=now;
+ if(playing){var r=SPEEDS[si],it0=IT[iterAt()],a0=null;for(var j=0;j<STEPS.length;j++){var w=win(it0,STEPS[j]);if(w&&t>=w.s&&t<w.e){a0=[STEPS[j],w];break}}
+  if(!a0||FAST[a0[0]])r*=4;else r=Math.min(r,Math.max(1,(a0[1].e-a0[1].s)/1.5));
+  t=Math.min(T,t+dt*r);if(t>=T){playing=false;Q('play').textContent='Play'}}
+ var act=draw(),it=IT[iterAt()];
+ if(playing&&act){var rr=act==='bench'?5:rate(act,it);
+  (FLOW[act]||[]).forEach(function(e){spawn[e]=(spawn[e]||0)+rr*dt*(e==='ac'?.5:e==='cs'?.25:1);
+   while(spawn[e]>=1){spawn[e]--;dots.push({e:e,u:0,v:.55+(dn++*0.618034)%1*.25})}})}
+ if(playing)dots.forEach(function(d){d.u+=dt*d.v});
+ if(tokS){tokS.u+=dt/1.4;if(tokS.u>=1)tokS=null}
+ tok.style.display=tokS?'':'none';
+ if(tokS){var L=EP.tm.getTotalLength(),pt=EP.tm.getPointAtLength(L*tokS.u);tok.setAttribute('transform','translate('+pt.x+','+pt.y+')');tokT.textContent=tokS.ver}
+ if(tokS&&tokS.u>.75)NODE['ml-detect'].classList.add('on');
+ dots=dots.filter(function(d){return d.u<1&&!(EP[d.e].classList.contains('hid')&&!EP[d.e].classList.contains('on'))});
+ gD.innerHTML=dots.map(function(d){var p=EP[d.e],pt=p.getPointAtLength(p.getTotalLength()*d.u);
+  return '<circle cx="'+pt.x.toFixed(1)+'" cy="'+pt.y.toFixed(1)+'" r="4" fill="'+(CASE.indexOf(d.e)>=0?'#f2c14e':'#5fd39a')+'" opacity="'+(1-Math.abs(d.u-.5)*1.2).toFixed(2)+'"/>'}).join('');
+ requestAnimationFrame(tick)}
+function setSpeed(){Q('speed').textContent=SPEEDS[si]+'x · one iteration ≈ '+Math.round(MED/SPEEDS[si])+' s'}
+Q('speed').onclick=function(){si=(si+1)%SPEEDS.length;setSpeed()};setSpeed();
+Q('play').onclick=function(){if(t>=T)t=0;playing=!playing;Q('play').textContent=playing?'Pause':'Play'};
+Q('prev').onclick=function(){var c=iterAt();t=IT[Math.max(0,t-IT[c].band[0]<5?c-1:c)].band[0];dots=[];draw()};
+Q('next').onclick=function(){var c=iterAt();t=c+1<IT.length?IT[c+1].band[0]:IT[c].band[1];dots=[];draw()};
+var sk=Q('seek');sk.max=Math.round(T);sk.oninput=function(e){t=+e.target.value;dots=[];draw()};
+draw();requestAnimationFrame(function(n){last=n;tick(n)});
 })();
 """
 
 
 def render_loop_replay(data: Mapping[str, Any]) -> str:
-    """The replay tab's panel for a loop run: the batch replay's markup and
-    styles, an iteration strip, the ten cards of the current iteration and the
-    curves over iterations. The same data gives the same bytes."""
+    """The replay tab's panel for a loop run: the lakehouse drawn as a diagram
+    whose stages light up as the recorded run plays, an iteration rail, the
+    counters and the player. The same data gives the same bytes."""
     e = escape
-    colors = _stage_colors()
-    iterations = list(data["iterations"])
-    duration = float(data["duration"]["value"] or 0.0)
-    strip = "".join(_column(i, it, colors) for i, it in enumerate(iterations))
-    ticks = "".join(
-        f'<i style="--f:{w[0] / duration:.5f}"></i>'
-        for w in (_window_of(it) for it in iterations)
-        if w is not None and duration > 0
+    view = _view(data)
+    iterations = view["iterations"]
+    chips = "".join(_chip(i, it) for i, it in enumerate(iterations))
+    failed = view["failed"]
+    if failed is not None:
+        chips += (
+            '<button type="button" class="chip fail" data-i="end" title="loop.failed_iteration">'
+            f"<b>k{e(str(failed.get('iteration')))}</b><span>failed</span><span>&nbsp;</span>"
+            "<i></i></button>"
+        )
+    counters = "".join(
+        f'<div class="ct" id="rp-ct-{key}"><label>{e(label)}</label><strong>-</strong>'
+        "<span></span></div>"
+        for key, label in _COUNTERS
     )
-    steps = "".join(
-        f'<article class="step{" meas" if meas else ""}" data-step="{i}" tabindex="0" role="button">'
-        f"<small>{e(phase)}</small><h2>{e(title)}</h2>"
-        f'<div class="implementation">{e(impl)}</div>'
-        f'<div class="art">{_art(colors[key])}</div>'
-        '<div class="value"><strong>-</strong><label></label></div></article>'
-        for i, (key, phase, title, impl, meas) in enumerate(_CARDS)
+    run_id = view["run_id"]
+    sub = (
+        f"Run {e(str(run_id)) if run_id else 'NR'} · {len(iterations)} iterations"
+        f" · {_clock(view['duration'])} · loop {e(str(view['status'] or 'NR'))}"
     )
-    xboxes = "".join(
-        f'<div class="xbox" data-x="{i}" data-stage="{e(stage)}"><b>{e(label)}</b>'
-        '<div class="track"><div class="fill"></div></div><strong>-</strong><span></span></div>'
-        for i, (label, stage) in enumerate(_XBOXES)
-    )
-    nav = "".join(
-        f'<button type="button" data-curve="{i}"{" class=on" if i == 0 else ""}>{e(label)}</button>'
-        for i, (_, label) in enumerate(_CURVES)
-    )
-    legend = "".join(
-        f'<span><i style="background:{colors[k]}"></i>{k}</span>'
-        for k in ("bronze-verify", "silver-build", "gold-finalize")
-    )
-    not_shown = " ".join(f"{n['lane']}: {n['reason']}." for n in data.get("not_shown") or [])
-    run_id = data.get("run_id")
-    minutes = _clock(duration)
-    page_data = {**data, "curve_names": [name for name, _ in _CURVES]}
-    palette = {
-        "bronze": colors["bronze-verify"],
-        "silver": colors["silver-build"],
-        "gold": colors["gold-finalize"],
-    }
     return (
-        f"<style>{_CSS}{_LOOP_CSS}</style>"
-        '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>'
-        '<pattern id="rp-hatch" width="4" height="4" patternUnits="userSpaceOnUse" '
-        'patternTransform="rotate(45)"><rect width="4" height="4" fill="#fff"/>'
-        '<line x1="0" y1="0" x2="0" y2="4" stroke="#94a3b8" stroke-width="2"/></pattern>'
-        "</defs></svg>"
-        f'<div id="lb-replay" class="loop" data-colors="{e(json.dumps(palette))}">'
-        '<div class="headline"><div>'
-        f'<div class="eyebrow">Run {e(str(run_id)) if run_id else "NR"}</div><h1>AML / Loop</h1></div>'
-        '<div class="headline-right">'
-        f'<div class="mini"><strong>{len(iterations)}</strong><span>iterations</span></div>'
-        f'<div class="mini"><strong>{minutes}</strong><span>run length</span></div></div></div>'
-        '<div class="canvas"><div class="layer-head">Iterations'
-        "<small>click an iteration to jump to it</small></div>"
-        f'<div class="strip">{strip}</div></div>'
-        '<div class="canvas"><div class="layer-head"><span id="rp-ithead"></span>'
-        '<small id="rp-state"></small></div>'
-        f'<div class="runsteps ten">{steps}</div></div>'
-        '<div class="canvas"><div class="layer-head">Results</div>'
-        f'<div class="execstrip">{xboxes}</div></div>'
-        '<div class="platform-head">Over the run</div>'
-        f'<div class="platform"><div class="platformnav">{nav}</div>'
-        '<div class="traces"><div class="graph"><div class="charttitle">'
-        '<b>Headline curve, one point per iteration</b><strong id="rp-cval">-</strong></div>'
-        '<svg id="rp-cplot" viewBox="0 0 600 80" preserveAspectRatio="none"></svg></div>'
-        '<div class="graph"><div class="charttitle"><b>Storage size</b>'
-        '<strong id="rp-sval">-</strong></div>'
-        '<svg id="rp-splot" viewBox="0 0 600 80" preserveAspectRatio="none"></svg>'
-        f'<div class="legend">{legend}</div></div></div></div>'
-        f'<div class="note">Not shown: {e(not_shown)}</div>'
-        '<div class="controls"><button type="button" data-act="play">Play</button>'
-        '<button type="button" data-act="prev">Prev</button>'
-        '<button type="button" data-act="next">Next</button>'
-        '<button type="button" data-act="speed">60x real time</button>'
-        '<button type="button" data-act="restart">Restart</button>'
-        f'<div class="seekwrap"><input type="range" min="0" max="0" value="0" step="1" '
-        f'data-act="seek" aria-label="Run timeline">{ticks}</div>'
-        '<span class="time" data-act="clock"></span></div></div>'
-        f'<script type="application/json" id="lb-replay-data">{_json_for_script(page_data)}</script>'
+        f"<style>{_DIAGRAM_CSS}</style>"
+        '<div id="lb-replay" class="loop">'
+        f'<div class="hd"><h1>AML loop, replayed<small>{sub}</small></h1></div>'
+        f'<div class="rail">{chips}</div>'
+        '<div class="stage"><svg class="dia" viewBox="0 24 1200 524" role="img" '
+        'aria-label="Lakehouse architecture with the running stage highlighted">'
+        f'<defs>{_SVG_DEFS}</defs><g id="rp-edges"></g><g id="rp-dots" class="dots"></g>'
+        '<g id="rp-nodes"></g></svg>'
+        '<div class="now"><span id="rp-now"></span><span class="clk" id="rp-itclk"></span></div>'
+        '<div class="banner" id="rp-banner"></div></div>'
+        f'<div class="counters">{counters}</div>'
+        '<div class="ctrl"><button type="button" id="rp-play">Play</button>'
+        '<button type="button" id="rp-prev">Prev iteration</button>'
+        '<button type="button" id="rp-next">Next iteration</button>'
+        '<button type="button" id="rp-speed"></button>'
+        '<input type="range" id="rp-seek" min="0" max="1" step="1" value="0" '
+        'aria-label="Run timeline"><span class="clk" id="rp-clk"></span></div></div>'
+        f'<script type="application/json" id="lb-replay-data">{_json_for_script(view)}</script>'
         f"<script>{_LOOP_JS}</script>"
     )
