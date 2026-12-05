@@ -28,8 +28,8 @@
   in rounds, and rounds over different sets give `query_set_id: blended`, are
   not assessed, and `composite_qph_basis` records the rounds per set.
 - **Multi-cycle generates every cycle** unless `--skip-generate` reuses a
-  finished corpus of this config (checked against its series marker);
-  `--generate` is refused. Before cycle 0 a non-empty datagen prefix is
+  finished corpus of this config (checked against its series marker).
+  Before cycle 0 a non-empty datagen prefix is
   refused unless `--regenerate` clears it (a bronze bucket this deployment
   owns) or `--allow-stale-bronze` writes over it (any other bucket). With
   `--allow-stale-bronze`, cycle 0 reads the old objects as this run's data

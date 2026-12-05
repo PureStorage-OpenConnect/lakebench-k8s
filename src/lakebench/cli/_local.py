@@ -341,7 +341,7 @@ def generate_local(
     schema the pipeline scripts expect rather than something approximated here.
 
     Bronze is emptied first. Datagen writes part-NNNNNN keys that do not
-    collide across runs, so without this a second ``--generate`` adds to the
+    collide across runs, so without this a second generate adds to the
     first rather than replacing it, and the pipeline silently processes a
     multiple of the configured scale. That surfaces as an OOM in silver-build,
     which points at the sizing rather than at the real cause.

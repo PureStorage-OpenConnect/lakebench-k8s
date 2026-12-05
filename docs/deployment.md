@@ -216,15 +216,13 @@ a Garage container on `localhost`:
 ```bash
 lakebench init --local --scale 1
 lakebench deploy lakebench.yaml --local
-lakebench run lakebench.yaml --local --generate --yes
+lakebench run lakebench.yaml --local --yes
 lakebench destroy lakebench.yaml --local
 ```
 
-- `--generate` fills bronze on the first local run. Later runs against the
-  same `--workdir` reuse it. You need `--generate` again only after
-  `destroy --remove-data` or a scale change.
-- Without `--generate` the pipeline runs on whatever bronze the workdir
-  holds. An empty workdir gives an empty pipeline.
+- Each local run empties bronze in the workdir and generates it again.
+- `--skip-generate` reruns over the bronze the workdir holds. An empty
+  workdir then gives an empty pipeline.
 - Local mode is Iceberg and Customer 360 batch only. AML configs and
   continuous mode are refused with an error naming the fix; see the
   [Compatibility Matrix](compatibility-matrix.md#support-states).
@@ -392,7 +390,7 @@ lakebench clean silver my-config.yaml
 lakebench clean gold my-config.yaml
 
 # Regenerate bronze: the run clears its datagen prefix, then generates
-lakebench run my-config.yaml --generate --regenerate
+lakebench run my-config.yaml --regenerate
 ```
 
 - `clean` prompts for confirmation unless `--force` is passed.
@@ -403,7 +401,7 @@ lakebench run my-config.yaml --generate --regenerate
 
 Refused targets (exit 2, and the refusal echoes no argument):
 
-- `clean bronze` and `clean data` name the `run --generate --regenerate`
+- `clean bronze` and `clean data` name the `run --regenerate`
   command above (`data` also names `clean silver` and `clean gold`). A run
   regenerates its own corpus, so the corpus a record names is the one its
   run read.

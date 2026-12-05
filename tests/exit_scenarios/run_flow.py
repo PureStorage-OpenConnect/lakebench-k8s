@@ -109,7 +109,15 @@ def _local_run(monkeypatch, tmp_path, success: bool):
     monkeypatch.setattr(run_mod, "_record_local_jobs", lambda *a, **k: None)
     monkeypatch.setattr(run_mod, "_save_local_metrics", lambda *a, **k: None)
     return _runner().invoke(
-        app, ["run", str(_init_config(tmp_path)), "--local", "--skip-benchmark", "--yes"]
+        app,
+        [
+            "run",
+            str(_init_config(tmp_path)),
+            "--local",
+            "--skip-generate",
+            "--skip-benchmark",
+            "--yes",
+        ],
     )
 
 

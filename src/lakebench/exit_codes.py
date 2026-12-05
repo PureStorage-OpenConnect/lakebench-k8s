@@ -266,8 +266,8 @@ PATHS: tuple[ExitPath, ...] = (
     ExitPath(
         "run.series_mismatch",
         _C.REFUSED,
-        "a `run` that reuses the corpus (`--skip-generate`, or one cycle without "
-        "`--generate`) finds its series marker unfinished, unreadable, or written for "
+        "a `run` that reuses the corpus (`--skip-generate`, or one cycle with `--stage` "
+        "or `--deploy-only`) finds its series marker unfinished, unreadable, or written for "
         "another cycle count, window or generation than the config's",
     ),
     ExitPath(
@@ -375,7 +375,7 @@ PATHS: tuple[ExitPath, ...] = (
     ExitPath(
         "datagen.pods_live",
         _C.REFUSED,
-        "`generate`, `run --generate`, a multi-cycle or a continuous run: an earlier "
+        "`generate` or a `run` that generates (batch, multi-cycle or continuous): an earlier "
         "datagen Job's pods were still running five minutes after the Job was deleted, "
         "and would write into the new corpus",
     ),
@@ -447,13 +447,13 @@ PATHS: tuple[ExitPath, ...] = (
     ExitPath(
         "run.no_corpus",
         _C.PREREQUISITE,
-        "a `run` that reuses the corpus (`--skip-generate`, or one cycle without "
-        "`--generate`) finds no corpus in bronze: nothing was generated yet",
+        "a `run` that reuses the corpus (`--skip-generate`, or one cycle with `--stage` "
+        "or `--deploy-only`) finds no corpus in bronze: nothing was generated yet",
     ),
     ExitPath(
         "s3.unreachable",
         _C.PREREQUISITE,
-        "`generate` or `run --generate` cannot read the bronze bucket to check it is empty, "
+        "`generate` or a generating `run` cannot read the bronze bucket to check it is empty, "
         "or a `run` that reuses bronze cannot read its corpus series marker",
         v16_code=2,
     ),

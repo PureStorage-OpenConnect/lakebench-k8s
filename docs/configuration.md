@@ -60,6 +60,7 @@ The removed keys, with what to do instead (generated from each model's
 |---|---|
 | `architecture.catalog.hive.thrift` | the HiveCluster template sets hive.metastore.server.min.threads 10, max.threads 50 and hive.metastore.client.socket.timeout 300s. |
 | `architecture.catalog.polaris.version` | the Polaris that runs, and is recorded, is the tag of images.polaris. |
+| `architecture.catalog.unity.spark_connector_version` | Spark reaches Unity through its Iceberg REST API and loads no Unity connector. |
 | `architecture.catalog.unity.version` | the Unity Catalog that runs is the tag of images.unity. |
 | `architecture.pipeline.medallion` | nothing read the medallion block except bronze.path_template, and the Spark stages read a fixed bronze layout (customer/interactions/, pacs008/ for the financial workload): a custom bronze layout is not supported. |
 | `architecture.table_format.delta.properties` | no table property is applied from the config. |
@@ -542,7 +543,7 @@ Container images for every deployed component. Override for air-gapped registrie
 | `images.postgres` | string | `postgres:18` | advanced | PostgreSQL image (metadata backend). |
 | `images.polaris` | string | `apache/polaris:1.9.0` | advanced | Apache Polaris REST catalog image. |
 | `images.polaris_admin_tool` | string | `apache/polaris-admin-tool:1.9.0` | advanced | Polaris admin tool image; bootstraps the Polaris metastore on a Polaris recipe. |
-| `images.unity` | string | `unitycatalog/unitycatalog:main` | advanced | Unity Catalog server image (Unity catalog only; no recipe uses it). |
+| `images.unity` | string | `unitycatalog/unitycatalog:v0.8.0` | advanced | Unity Catalog server image, used on a Unity recipe. 0.8.0 or later: the object store keys are stored as an s3_compatible storage credential, which earlier releases do not have. |
 | `images.trino` | string | `trinodb/trino:484` | advanced | Trino query engine image. |
 | `images.duckdb` | string | `python:3.11-slim` | advanced | Python image the DuckDB query engine pod runs in; DuckDB itself is pinned by `architecture.query_engine.duckdb.version`. |
 | `images.jmx_exporter` | string | `bitnamilegacy/jmx-exporter:1.4.0` | advanced | JMX exporter image for the metrics sidecars, used when observability is enabled. Tag-pinned; override with a digest for byte-for-byte reproducibility. |
@@ -645,7 +646,6 @@ What `lb-deps` is and when it resolves again: see [Dependency server](#dependenc
 | `architecture.catalog.polaris.client_secret` | string | `""` | advanced | OAuth2 secret of the `lakebench` Polaris client. Empty = deploy generates one and keeps it in the Secret `lakebench-polaris-client`; a value is written there on the first deploy. Use a `${VAR}` reference rather than a literal. |
 | `architecture.catalog.polaris.resources.cpu` | string | `1` | advanced | Catalog server CPU request/limit. |
 | `architecture.catalog.polaris.resources.memory` | string | `2Gi` | advanced | Catalog server memory. |
-| `architecture.catalog.unity.spark_connector_version` | string | `0.4.0` | advanced | Unity Catalog Spark connector version the Spark jobs load. |
 | `architecture.catalog.unity.port` | integer | `8080` | advanced | Unity Catalog REST API port. |
 | `architecture.catalog.unity.resources.cpu` | string | `1` | advanced | Catalog server CPU request/limit. |
 | `architecture.catalog.unity.resources.memory` | string | `2Gi` | advanced | Catalog server memory. |
@@ -1062,7 +1062,7 @@ Recommended timeouts:
 
 ```bash
 lakebench generate lakebench.yaml --timeout 14400  # 4 hours
-lakebench run lakebench.yaml --timeout 7200               # 2 hours
+lakebench run lakebench.yaml --skip-generate --timeout 7200  # 2 hours
 ```
 
 Check that the cluster can hold this scale with

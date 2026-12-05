@@ -142,7 +142,7 @@ in the prefix.
 
 | Case | Result |
 |---|---|
-| Batch `run --generate` or `generate` over a non-empty datagen prefix (`customer/interactions/`) | refused (exit 3) |
+| Batch `run` or `generate` over a non-empty datagen prefix (`customer/interactions/`) | refused (exit 3) |
 | Same, bucket this deployment can prove it owns | `--regenerate` deletes that prefix (aborting incomplete uploads; never the rest of the bucket); `--skip-generate` reuses the data when its corpus series marker matches the config |
 | Same, bucket it cannot prove it owns | only `--allow-stale-bronze` proceeds, writing over the objects and recording that |
 | Bucket unreadable for the check | exit 4 |
@@ -169,8 +169,8 @@ when the generate starts and completed cycle by cycle. It holds:
 - the image digest the datagen pods ran.
 
 Every clear of the prefix first writes a marker saying a clear is under way,
-and keeps it. A batch run that reuses bronze (`--skip-generate`, or one cycle
-without `--generate`) is refused (exit 3, `run.series_mismatch`) when the
+and keeps it. A batch run that reuses bronze (`--skip-generate`, or one cycle with
+`--stage` or `--deploy-only`) is refused (exit 3, `run.series_mismatch`) when the
 marker is unfinished or names another cycle count, window or generation than
 the config's. A single-cycle run over a corpus with no marker proceeds unless
 the prefix holds later-cycle files. No stage reads `_corpus/`.

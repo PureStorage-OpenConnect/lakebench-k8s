@@ -52,6 +52,20 @@ RECIPES: dict[str, dict[str, Any]] = {
     "hive-delta-spark-none": _recipe("hive", "delta", "none"),
 }
 
+#: The Unity Catalog recipes are in the code but held back until release 1.8.2:
+#: while UNITY_RELEASED is False they are not in RECIPES, so a Unity config is
+#: refused at load and no listing shows them. To release them, set it to True
+#: and regenerate the docs.
+UNITY_RELEASED = False
+UNITY_RECIPES: dict[str, dict[str, Any]] = {
+    "unity-iceberg-spark-trino": _recipe("unity", "iceberg", "trino"),
+    "unity-iceberg-spark-thrift": _recipe("unity", "iceberg", "spark-thrift"),
+    "unity-iceberg-spark-none": _recipe("unity", "iceberg", "none"),
+    "unity-iceberg-spark-duckdb": _recipe("unity", "iceberg", "duckdb"),
+}
+if UNITY_RELEASED:
+    RECIPES.update(UNITY_RECIPES)
+
 # Alias
 DEFAULT_ALIAS_TARGET = "hive-iceberg-spark-trino"
 RECIPES["default"] = RECIPES[DEFAULT_ALIAS_TARGET]
@@ -66,6 +80,10 @@ RECIPE_DESCRIPTIONS: dict[str, str] = {
     "polaris-iceberg-spark-thrift": "Polaris + Iceberg + Spark + Spark Thrift",
     "polaris-iceberg-spark-duckdb": "Polaris + Iceberg + Spark + DuckDB",
     "polaris-iceberg-spark-none": "Polaris + Iceberg + Spark, no query engine",
+    "unity-iceberg-spark-trino": "Unity Catalog + Iceberg + Spark + Trino",
+    "unity-iceberg-spark-thrift": "Unity Catalog + Iceberg + Spark + Spark Thrift",
+    "unity-iceberg-spark-duckdb": "Unity Catalog + Iceberg + Spark + DuckDB",
+    "unity-iceberg-spark-none": "Unity Catalog + Iceberg + Spark, no query engine",
     "hive-delta-spark-trino": "Hive + Delta + Spark + Trino",
     "hive-delta-spark-thrift": "Hive + Delta + Spark + Spark Thrift",
     "hive-delta-spark-none": "Hive + Delta + Spark, no query engine",
@@ -139,6 +157,43 @@ RECIPE_NOTES: dict[str, RecipeNote] = {
     "polaris-iceberg-spark-none": RecipeNote(
         when="Exercise the REST catalog path without a query engine.",
         caveats=("The Polaris bootstrap job adds roughly 300s to deploy.",),
+    ),
+    "unity-iceberg-spark-trino": RecipeNote(
+        when="Unity Catalog's Iceberg REST catalog instead of Hive or Polaris.",
+        caveats=(
+            "Needs Unity Catalog 0.8.0 or later. It keeps the object store keys as an "
+            "s3_compatible storage credential, which earlier releases do not have and "
+            "which is experimental upstream.",
+            "Unity places tables at generated paths "
+            "(warehouse/__unitystorage/catalogs/<id>/tables/<id>), not at namespace/table, "
+            "so a tool that guesses a table's location from its name does not work.",
+            "Unity does not vend object store credentials to engines here: Spark and Trino "
+            "keep static S3 credentials, as with Polaris.",
+        ),
+    ),
+    "unity-iceberg-spark-thrift": RecipeNote(
+        when="Unity Catalog with Spark-native querying.",
+        caveats=(
+            "Needs Unity Catalog 0.8.0 or later; see unity-iceberg-spark-trino.",
+            "Spark Thrift shares the Spark runtime, so query and pipeline resources compete.",
+        ),
+    ),
+    "unity-iceberg-spark-duckdb": RecipeNote(
+        when="Unity Catalog with the lightest query tier.",
+        caveats=(
+            "Needs Unity Catalog 0.8.0 or later; see unity-iceberg-spark-trino.",
+            "DuckDB attaches to Unity with credential delegation off and its own S3 "
+            "secret: with the default it receives no keys and every data read fails with "
+            "HTTP 403.",
+            "DuckDB cannot run Iceberg maintenance.",
+        ),
+    ),
+    "unity-iceberg-spark-none": RecipeNote(
+        when="Exercise Unity Catalog without a query engine.",
+        caveats=(
+            "Needs Unity Catalog 0.8.0 or later; see unity-iceberg-spark-trino.",
+            "No query engine, so QpH is not produced and --skip-benchmark is implied.",
+        ),
     ),
     "hive-delta-spark-trino": RecipeNote(
         when="Compare Delta against Iceberg on the same pipeline.",

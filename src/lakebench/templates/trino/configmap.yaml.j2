@@ -114,13 +114,8 @@ data:
   lakehouse.properties: |
     {% if table_format_type == "delta" %}
     connector.name=delta_lake
-    {% if catalog_type == "unity" %}
-    delta.register-table-procedure.enabled=true
-    delta.unity-catalog.uri=http://lakebench-unity.{{ namespace }}.svc.cluster.local:{{ unity_port | default(8080) }}/api/catalog
-    {% else %}
     delta.hive-catalog-name={{ trino_catalog_name }}
     hive.metastore.uri=thrift://lakebench-hive-metastore:9083
-    {% endif %}
     {% else %}
     connector.name=iceberg
     {% if catalog_type == "polaris" %}

@@ -1,12 +1,12 @@
 """Datagen timeout and --regenerate.
 
-- Batch ``run --generate`` does not report datagen complete when the wait
+- A batch ``run`` that generates does not report datagen complete when the wait
   loop's timeout expired. The run exits 1 and the record's
   ``verdict.reasons`` says "datagen timed out", the datagen Job is deleted,
   and every leftover streaming SparkApplication (``bronze-ingest``,
   ``silver-stream``, ``gold-refresh``) is deleted so a timed-out generate
   does not leave orphan compute behind.
-- ``lakebench generate`` and ``lakebench run --generate`` refuse a non-empty
+- ``lakebench generate`` and a generating ``lakebench run`` refuse a non-empty
   bronze prefix (exit 3) unless ``--regenerate`` is passed; with the flag, on
   a bucket this deployment may empty, the datagen prefix is cleared before
   datagen submits. tests/test_bronze_gate.py covers the unowned rows.
@@ -93,7 +93,7 @@ class TestHandleDatagenTimeout:
 
 
 class TestEnforceBronzeRegenerate:
-    """The A4 CLI-level gate on ``run --generate`` and ``generate``."""
+    """The A4 CLI-level gate on a generating ``run`` and ``generate``."""
 
     @pytest.mark.parametrize(
         ("schema", "held_prefix", "refused"),
@@ -163,7 +163,7 @@ def test_non_empty_bronze_is_refused_without_the_flag(
     else:
         _stub_full_run(monkeypatch)
         downstream = "lakebench.deploy.DatagenDeployer"
-        argv = ["run", "--generate", "--skip-preflight", "--skip-benchmark"]
+        argv = ["run", "--skip-preflight", "--skip-benchmark"]
         argv += ["--skip-maintenance", "--yes"]
     monkeypatch.setattr("lakebench.s3.S3Client", _FakeS3)
     _FakeS3._next_info = BucketInfo(name="b", exists=True, object_count=5, size_bytes=1_000_000)
@@ -210,11 +210,11 @@ class TestGenerateStandaloneRegenerate:
         assert _FakeS3.instances[0].empty_calls == [_FakeS3.instances[0].get_calls[0][0]]
 
 
-# --- CLI: `run --generate [--regenerate]` -----------------------------------
+# --- CLI: `run [--regenerate]` -----------------------------------------------
 
 
 class TestRunGenerateTimeout:
-    """`run --generate` exits with the timeout code and cleans up orphans."""
+    """A generating `run` exits with the timeout code and cleans up orphans."""
 
     def test_timeout_fails_run_and_kills_orphan_sparkapp(
         self, tmp_path, monkeypatch: pytest.MonkeyPatch
@@ -259,7 +259,6 @@ class TestRunGenerateTimeout:
             [
                 "run",
                 str(cfg_file),
-                "--generate",
                 "--skip-preflight",
                 "--skip-benchmark",
                 "--skip-maintenance",
@@ -295,7 +294,7 @@ class TestRunGenerateTimeout:
 
 
 class TestRunGenerateRegenerate:
-    """`run --generate` refuses non-empty bronze without --regenerate."""
+    """A generating `run` refuses non-empty bronze without --regenerate."""
 
     def test_regenerate_empties_before_datagen(
         self, tmp_path, monkeypatch: pytest.MonkeyPatch
@@ -331,7 +330,6 @@ class TestRunGenerateRegenerate:
             [
                 "run",
                 str(cfg_file),
-                "--generate",
                 "--regenerate",
                 "--skip-preflight",
                 "--skip-benchmark",

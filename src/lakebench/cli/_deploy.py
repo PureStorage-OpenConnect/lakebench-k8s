@@ -41,9 +41,8 @@ def _next_steps(cfg, config_file: Path) -> str:
             f"\n      [bold]lakebench status {cf}[/bold]  to check deployment"
         )
     return (
-        f"\n\nNext: [bold]lakebench run {cf} --generate[/bold]  to generate data and run "
-        "the pipeline"
-        f"\n      [bold]lakebench status {cf}[/bold]          to check deployment"
+        f"\n\nNext: [bold]lakebench run {cf}[/bold]     to generate data and run the pipeline"
+        f"\n      [bold]lakebench status {cf}[/bold]  to check deployment"
     )
 
 

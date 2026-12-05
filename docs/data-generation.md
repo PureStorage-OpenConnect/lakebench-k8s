@@ -157,8 +157,8 @@ kubectl logs -n <namespace> -l job-name=lakebench-datagen --tail=50       # work
 
 ## Re-running data generation
 
-`lakebench generate`, `run --generate` and a multi-cycle run (before its
-first cycle) refuse to write into a bronze datagen prefix that holds data.
+`lakebench generate` and every `run` that generates (a multi-cycle run
+before its first cycle) refuse to write into a bronze datagen prefix that holds data.
 They exit 3 and name the prefix, so a corpus is never overwritten by
 accident.
 
@@ -184,13 +184,11 @@ lakebench generate my-config.yaml --regenerate
 
 - `--regenerate` clears only the datagen prefix. Other data in the bucket
   (stream checkpoints, another workload's prefix) stays.
-- A multi-cycle run follows the same rule before cycle 0 and takes
-  `--regenerate` without `--generate`.
+- A multi-cycle run follows the same rule before cycle 0.
 - A continuous run refuses any bucket it does not own before it starts
   (exit 3, or 4 when ownership cannot be checked).
-- To keep the corpus instead, run with `run --skip-generate`, or without
-  `--generate` (single-cycle). A multi-cycle run keeps it only with
-  `--skip-generate`; a multi-cycle AML run cannot reuse it.
+- To keep the corpus instead, run with `run --skip-generate`. A
+  multi-cycle AML run cannot reuse it.
 - `lakebench generate` refuses a multi-cycle config (exit 2): `run`
   generates each cycle before its stages.
 
@@ -224,8 +222,8 @@ The deployer applies the same ownership rule:
   gate found the prefix empty are refused.
 - It never skips such a bucket silently.
 
-Before the gate lists or clears the prefix, `generate`, `run --generate` and
-a multi-cycle run delete any earlier `lakebench-datagen` Job. They wait
+Before the gate lists or clears the prefix, `generate` and a generating
+`run` delete any earlier `lakebench-datagen` Job. They wait
 until none of its pods (label `app=lakebench-datagen`) is still running,
 since a pod in its grace period could land a file in the cleared prefix that
 silver would count as this run's.

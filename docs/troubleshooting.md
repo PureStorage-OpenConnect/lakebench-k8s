@@ -624,7 +624,7 @@ when told not to (the upstream report is
 [apache/polaris#379](https://github.com/apache/polaris/issues/379)). With
 Lakebench's catalog settings, an older Polaris is the most likely cause.
 
-**Fix:** use the default Polaris (1.8.0) or any release from
+**Fix:** use the default Polaris (1.9.0) or any release from
 1.3.0-incubating on. The running version is the tag of `images.polaris`.
 If you pinned an older one, update both images:
 
@@ -651,7 +651,7 @@ Code: `src/lakebench/templates/polaris/bootstrap-job.yaml.j2`,
 with `manifest unknown`.
 
 **Cause:** `apache/polaris:1.3.0` was never published. Polaris left the
-Apache incubator at 1.4.0, so 1.4.0 and later (the default 1.8.0 among them)
+Apache incubator at 1.4.0, so 1.4.0 and later (the default 1.9.0 among them)
 have no `-incubating` suffix, and 1.3.0 exists only with it.
 
 **Fix:** pin `apache/polaris:1.3.0-incubating`, or use the default 1.9.0.
@@ -853,7 +853,7 @@ Code: `src/lakebench/cli/_sustained.py:_run_iceberg_maintenance`,
    lakebench destroy <config>
    lakebench deploy <config>
    lakebench generate <config> --timeout 14400
-   lakebench run <config> --timeout 7200
+   lakebench run <config> --skip-generate --timeout 7200
    ```
 
 Do not skip the generate step: the pipeline needs source data in the bronze

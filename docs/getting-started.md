@@ -113,12 +113,13 @@ lakebench config validate lakebench.yaml
 ## 5. Run
 
 ```bash
-lakebench run lakebench.yaml --generate --yes
+lakebench run lakebench.yaml --yes
 ```
 
-- `--generate` fills the bronze bucket with the corpus first. Without it,
-  `run` reuses the corpus already in bronze and refuses with exit 4 when
-  there is none.
+- `run` fills the bronze bucket with the corpus first. To rerun over the
+  same corpus, add `--skip-generate`; a bronze bucket that already holds
+  data is refused (exit 3) unless you pass `--skip-generate` or
+  `--regenerate`.
 - `--yes` lets `run` deploy the namespace and components. Without it `run`
   refuses and asks you to run `lakebench deploy` first.
 - Scale 1 (about 10 GB) exercises every stage.
@@ -134,10 +135,10 @@ lakebench run lakebench.yaml --generate --yes
 To run the steps one at a time:
 
 ```bash
-lakebench deploy lakebench.yaml --yes     # deploy infrastructure
-lakebench status lakebench.yaml           # verify deployment
-lakebench generate lakebench.yaml         # generate test data
-lakebench run lakebench.yaml              # run pipeline + benchmark
+lakebench deploy lakebench.yaml --yes         # deploy infrastructure
+lakebench status lakebench.yaml               # verify deployment
+lakebench generate lakebench.yaml             # generate test data
+lakebench run lakebench.yaml --skip-generate  # run pipeline + benchmark
 ```
 
 To re-run one stage, see [Running Pipelines](running-pipelines.md).

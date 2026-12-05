@@ -8,7 +8,7 @@ See also: rules in [4.2](rules.md#42-detection-rules); loop mode (`pipeline.mode
 
 | # | Stage | Input | Transformation | Output |
 |---|---|---|---|---|
-| 1 | datagen, only with `--generate` | seed, scale | [3](generation.md) | raw corpus |
+| 1 | datagen, not with `--skip-generate` or `--stage` | seed, scale | [3](generation.md) | raw corpus |
 | 2 | bronze-verify | `pacs008/` Parquet, manifest, account master | schema and null checks; zero-copy Iceberg registration (`add_files`) of the files; CTAS of the manifest as `bronze.manifest` and of the account master's holder and IBAN columns as `bronze.accounts` (a missing file: a warning); writes the bronze data clock (max settlement date) | bronze table, `bronze.manifest`, `bronze.accounts` |
 | 3 | silver-build | bronze, party, account | full rebuild each cycle, listed below; then a sealed marker | six silver tables plus `silver_batch_versions` |
 | 4 | gold-finalize | sealed silver | baseline dashboard; nine detection rules; the W1 and W4 projections (`gold.entity_clusters`, `gold.risk_scores`, best effort); TM operations | gold tables ([2.4](data-model.md#24-gold-tables)) |
@@ -47,8 +47,8 @@ See also: rules in [4.2](rules.md#42-detection-rules); loop mode (`pipeline.mode
 - `current_balance` is the last statement entry's balance, NULL for an
   account with no statements.
 
-**Corpus source.** Without `--generate` the run measures whatever corpus is
-in bronze.
+**Corpus source.** With `--skip-generate` the run measures whatever corpus
+is in bronze.
 
 - Its corpus parameters come from the datagen fleet record an earlier
   `lakebench generate` left for the namespace.
@@ -60,7 +60,7 @@ in bronze.
 
 **Generate refusals.**
 
-- A non-empty datagen prefix with `--generate` and without `--regenerate`:
+- A non-empty datagen prefix without `--regenerate` or `--skip-generate`:
   exit 3 before datagen (exit 4 when the bucket cannot be listed).
 - `--regenerate` clears only the datagen prefix of the bronze bucket,
   aborting incomplete multipart uploads, and only when this deployment
@@ -90,8 +90,7 @@ in bronze.
 
 **Multi-cycle batch** (`cycles > 1`):
 
-- The run generates every cycle itself and refuses `--generate` and
-  `--repeat` with exit 2.
+- The run generates every cycle itself and refuses `--repeat` with exit 2.
 - Before cycle 0 it clears an owned datagen prefix as `--regenerate` would.
 - Silver rebuilds from cumulative bronze.
 - Gold re-detects over the whole corpus with run id `<run_id>-cN` (a

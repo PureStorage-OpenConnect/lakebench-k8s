@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import re
+from collections.abc import Mapping
 from enum import Enum
 from typing import Any, ClassVar, Literal
 
@@ -460,10 +461,9 @@ class ImagesConfig(ConfigModel):
     """Apache Polaris REST catalog image."""
     polaris_admin_tool: str = "apache/polaris-admin-tool:1.9.0"
     """Polaris admin tool image; bootstraps the Polaris metastore on a Polaris recipe."""
-    unity: str = (
-        "unitycatalog/unitycatalog:main"  # OSS Unity has no version tags; :main tracks 0.4.x
-    )
-    """Unity Catalog server image (Unity catalog only; no recipe uses it)."""
+    unity: str = "unitycatalog/unitycatalog:v0.8.0"
+    """Unity Catalog server image, used on a Unity recipe. 0.8.0 or later: the object store keys
+    are stored as an s3_compatible storage credential, which earlier releases do not have."""
     trino: str = "trinodb/trino:484"
     """Trino query engine image."""
     duckdb: str = "python:3.11-slim"
@@ -1228,11 +1228,10 @@ class UnityConfig(ConfigModel):
     """Unity Catalog configuration.
 
     OSS Unity Catalog is a self-hosted REST catalog server (Apache-licensed).
-    Uses PostgreSQL for persistence, similar to Polaris.
+    Uses PostgreSQL for persistence, similar to Polaris. Engines reach it through
+    its Iceberg REST API.
     """
 
-    spark_connector_version: str = "0.4.0"
-    """Unity Catalog Spark connector version the Spark jobs load."""
     port: int = Field(default=8080, ge=1, le=65535)
     """Unity Catalog REST API port."""
     resources: PolarisResourcesConfig = Field(default_factory=PolarisResourcesConfig)
@@ -1240,8 +1239,14 @@ class UnityConfig(ConfigModel):
 
     _removed_keys: ClassVar[dict[str, str]] = {
         "version": "the Unity Catalog that runs is the tag of images.unity.",
+        "spark_connector_version": (
+            "Spark reaches Unity through its Iceberg REST API and loads no Unity connector."
+        ),
     }
-    _removed_defaults: ClassVar[dict[str, Any]] = {"version": "0.4.0"}
+    _removed_defaults: ClassVar[dict[str, Any]] = {
+        "version": "0.4.0",
+        "spark_connector_version": "0.4.0",
+    }
 
 
 class CatalogConfig(ConfigModel):
@@ -2393,18 +2398,24 @@ class WorkloadConfig(ConfigModel):
 # Supported component combinations (catalog, table_format, pipeline_engine,
 # query_engine): one per recipe. Unsupported combinations fail validation with
 # a clear error that lists these in this order: Iceberg before Delta, Hive
-# before Polaris, then by query engine. Unity is in none, because
-# UCSingleCatalog 0.4.0 calls generateTemporaryTableCredentials (STS) even for
-# EXTERNAL tables; Polaris is Iceberg-native, so it has no Delta combination.
+# before Polaris before Unity, then by query engine. Polaris and Unity are
+# Iceberg-native here, so neither has a Delta combination.
 _QUERY_ENGINE_ORDER = ("trino", "spark-thrift", "duckdb", "none")
-_SUPPORTED_COMBINATIONS = sorted(
-    {
-        tuple(_recipes.recipe_components(name).values())
-        for name in _recipes.RECIPES
-        if name != "default"
-    },
-    key=lambda c: (c[1] != "iceberg", c[0] != "hive", _QUERY_ENGINE_ORDER.index(c[3])),
-)
+_CATALOG_ORDER = ("hive", "polaris", "unity")
+
+
+def _combinations_of(recipes: Mapping[str, Any]) -> list[tuple[str, ...]]:
+    return sorted(
+        {tuple(_recipes.recipe_components(name).values()) for name in recipes if name != "default"},
+        key=lambda c: (
+            c[1] != "iceberg",
+            _CATALOG_ORDER.index(c[0]),
+            _QUERY_ENGINE_ORDER.index(c[3]),
+        ),
+    )
+
+
+_SUPPORTED_COMBINATIONS = _combinations_of(_recipes.RECIPES)
 
 
 # What each workload can run on (support layers 2 and 3, config/support.py).
@@ -2463,16 +2474,18 @@ _COMBINATION_NOTES: dict[tuple[str, ...], str] = {
         "Polaris is an Iceberg-native REST catalog and has no Delta Lake "
         "support. Use Hive as the catalog for Delta tables."
     ),
-    ("unity", "iceberg"): (
-        "OSS Unity Catalog's Iceberg REST API is read-only (GET only), and "
-        "UCSingleCatalog 0.4.0 cannot write Iceberg from Spark 4.0."
-    ),
-    ("unity", "delta", "spark", "trino"): (
-        "Trino's Delta Lake connector requires a Hive Metastore "
-        "(hive.metastore.uri), and Unity deployments do not include one. "
-        "Trino has no native OSS Unity integration for Delta."
+    ("unity", "delta"): (
+        "Delta on Unity Catalog is not supported. The Unity Spark connector writes Delta "
+        "through the Unity Delta API and needs Delta 4.4.0, newer than the Delta versions "
+        "Lakebench supports, and Trino's Delta Lake connector requires a Hive Metastore "
+        "(hive.metastore.uri), which Unity deployments do not include. Use an Iceberg "
+        "recipe (for example unity-iceberg-spark-trino), or Hive for Delta."
     ),
 }
+_UNITY_UNRELEASED_NOTE = (
+    "Unity Catalog is not released in this version of Lakebench; its recipes "
+    "arrive in 1.8.2. Use a Hive or Polaris recipe."
+)
 
 
 def explain_combination(
@@ -2484,6 +2497,8 @@ def explain_combination(
     untested rather than known-broken -- so callers must handle an empty
     string.
     """
+    if catalog == "unity" and not _recipes.UNITY_RELEASED:
+        return _UNITY_UNRELEASED_NOTE
     for key in (
         (catalog, table_format, pipeline_engine, query_engine),
         (table_format, query_engine),
@@ -3495,7 +3510,11 @@ class LakebenchConfig(ConfigModel):
                 from lakebench.config._hints import nearest
 
                 valid = "valid recipes: " + ", ".join(sorted(RECIPES))
-                if _is_recipe_shaped(recipe_name, RECIPES):
+                from lakebench.config.recipes import UNITY_RECIPES
+
+                if recipe_name in UNITY_RECIPES:
+                    detail = _UNITY_UNRELEASED_NOTE
+                elif _is_recipe_shaped(recipe_name, RECIPES):
                     # Every slot names a real component, so the nearest
                     # spelling would swap a component the user chose (a
                     # Unity recipe offered as Hive): say the combination

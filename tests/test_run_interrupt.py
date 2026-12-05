@@ -97,14 +97,14 @@ def test_interrupt_batch_seals_interrupted(tmp_path, monkeypatch, sentinel_sigte
 def test_interrupt_batch_generate_keeps_the_finished_datagen_job(
     tmp_path, monkeypatch, sentinel_sigterm
 ):
-    """--generate: datagen finished before bronze-verify, so on an interrupt in
+    """A generating run: datagen finished before bronze-verify, so on an interrupt in
     bronze-verify its Job is kept (with its pods' logs); only the running
     stage is stopped."""
     trace, rec, record = _run(
         "batch_c360",
         tmp_path,
         monkeypatch,
-        argv=["--generate", "--yes"],
+        argv=["--yes"],
         interrupt=("bronze-verify", "SIGINT"),
     )
     assert trace["unscripted"] == []
@@ -121,7 +121,7 @@ def test_interrupt_during_batch_datagen_deletes_its_job(tmp_path, monkeypatch, s
         "batch_c360",
         tmp_path,
         monkeypatch,
-        argv=["--generate", "--yes"],
+        argv=["--yes"],
         interrupt=("datagen", "SIGINT"),
     )
     assert trace["unscripted"] == []
@@ -360,7 +360,7 @@ def test_failed_datagen_deploy_registers_no_job(tmp_path, monkeypatch, sentinel_
         "batch_c360",
         tmp_path,
         monkeypatch,
-        argv=["--generate", "--yes"],
+        argv=["--yes"],
         interrupt=("datagen", "SIGINT"),
     )
     assert trace["exit_code"] == 130

@@ -57,6 +57,14 @@ from lakebench.modules.query_engines.spark_thrift.executor import SparkThriftExe
 from lakebench.modules.query_engines.trino.executor import TrinoExecutor  # noqa: E402
 
 
+def _unity_rest_uri(config: LakebenchConfig, namespace: str) -> str:
+    """The Iceberg REST endpoint of the deployment's Unity Catalog."""
+    port = config.architecture.catalog.unity.port
+    return (
+        f"http://lakebench-unity.{namespace}.svc.cluster.local:{port}/api/2.1/unity-catalog/iceberg"
+    )
+
+
 def get_executor(config: LakebenchConfig, namespace: str | None = None) -> QueryExecutor:
     """Factory: return the appropriate QueryExecutor for the configured engine.
 
@@ -87,8 +95,7 @@ def get_executor(config: LakebenchConfig, namespace: str | None = None) -> Query
             kube_context=kube_context,
         )
     elif engine_type == "spark-thrift":
-        catalog_type = config.architecture.catalog.type.value
-        if table_format == "delta" and catalog_type != "unity":
+        if table_format == "delta":
             catalog = "spark_catalog"
         else:
             catalog = config.architecture.query_engine.spark_thrift.catalog_name
@@ -118,6 +125,7 @@ def get_executor(config: LakebenchConfig, namespace: str | None = None) -> Query
             table_format=table_format,
             catalog_type=catalog_type,
             kube_context=kube_context,
+            catalog_uri=_unity_rest_uri(config, ns) if catalog_type == "unity" else "",
         )
     elif engine_type == "none":
         raise ValueError("Cannot run queries without a query engine (type=none)")

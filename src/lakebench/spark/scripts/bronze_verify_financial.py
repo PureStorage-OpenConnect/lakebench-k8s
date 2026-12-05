@@ -146,15 +146,17 @@ CATALOG = env("LB_ICEBERG_CATALOG", "lakehouse")
 
 
 def _bronze_location():
-    """Explicit S3 location for the bronze table on Hive, None on Polaris.
+    """Explicit S3 location for the bronze table on Hive, None on Polaris and Unity.
 
     Hive's ``default`` database already exists with the Stackable metastore's
     local warehouse (file:/stackable/warehouse), so a table created there
     without a location lands on the metastore pod's disk and every write fails
     with "Invalid S3 URI, cannot determine scheme: file:". Polaris places the
-    table under its S3 warehouse. Same layout as the c360 bronze_ingest.
+    table under its S3 warehouse. Unity places the table itself, under the
+    schema's storage root, and its REST endpoint rejects an s3a:// location.
+    Same layout as the c360 bronze_ingest.
     """
-    if os.getenv("LB_CATALOG_TYPE", "hive") == "polaris":
+    if os.getenv("LB_CATALOG_TYPE", "hive") in ("polaris", "unity"):
         return None
     ns, _, table = BRONZE_TABLE.rpartition(".")
     return f"{BRONZE_URI.rstrip('/')}/warehouse/{ns or 'default'}.db/{table}"

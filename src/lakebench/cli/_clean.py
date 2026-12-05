@@ -105,8 +105,8 @@ def clean(
       silver  - Empty the silver S3 bucket
       gold    - Empty the gold S3 bucket
 
-    bronze and data are refused: `lakebench run CONFIG --generate
-    --regenerate` regenerates the corpus. metrics and journal are refused:
+    bronze and data are refused: `lakebench run CONFIG --regenerate`
+    regenerates the corpus. metrics and journal are refused:
     evidence is not deleted by the CLI.
     """
     if force_short_f:

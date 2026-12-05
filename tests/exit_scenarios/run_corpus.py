@@ -8,7 +8,7 @@ from lakebench.cli import app
 from lakebench.deploy.datagen import stop_previous_datagen as _real_stop_previous_datagen
 from tests.exit_scenarios.common import _fake_s3, _runner
 
-_RUN_GENERATE = ["--generate", "--skip-preflight", "--skip-benchmark", "--skip-maintenance"]
+_RUN_GENERATE = ["--skip-preflight", "--skip-benchmark", "--skip-maintenance"]
 
 
 def _scenario_run_bronze_nonempty(monkeypatch, tmp_path):
@@ -52,7 +52,7 @@ def _scenario_run_no_corpus(monkeypatch, tmp_path):
     dg._stub_full_run(monkeypatch)
     monkeypatch.setattr(corpus, "bronze_holds_data", real)
     cfg = dg._write_cfg(tmp_path)
-    return _runner().invoke(app, ["run", str(cfg), "--skip-preflight", "--yes"])
+    return _runner().invoke(app, ["run", str(cfg), "--skip-generate", "--skip-preflight", "--yes"])
 
 
 def _scenario_run_s3_unreadable(monkeypatch, tmp_path):
@@ -60,7 +60,9 @@ def _scenario_run_s3_unreadable(monkeypatch, tmp_path):
     anything is deployed or submitted."""
     dg = _fake_s3(monkeypatch, init_error="endpoint unreachable")
     stubs = dg._stub_full_run(monkeypatch)
-    res = _runner().invoke(app, ["run", str(dg._write_cfg(tmp_path)), "--skip-preflight", "--yes"])
+    res = _runner().invoke(
+        app, ["run", str(dg._write_cfg(tmp_path)), "--skip-generate", "--skip-preflight", "--yes"]
+    )
     stubs["job_manager"].submit_job.assert_not_called()
     return res
 

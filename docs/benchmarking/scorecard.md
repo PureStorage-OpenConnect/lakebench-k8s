@@ -41,9 +41,9 @@ Each stage (datagen, bronze, silver, gold, query) writes a `StageMetrics` record
 
 ## Datagen in scoring
 
-By default `lakebench run` measures bronze-verify, silver-build, gold-finalize and the query benchmark; datagen is a separate step.
+By default `lakebench run` measures datagen, bronze-verify, silver-build, gold-finalize and the query benchmark.
 
-- Batch: `lakebench run --generate` adds datagen to the same invocation.
+- Batch: `lakebench run --skip-generate` leaves datagen out and reuses the corpus in bronze.
 - Continuous: datagen runs beside the streams as a `datagen` stage. Continuous runs have no `time_to_value_seconds` or `scale_ratio`.
 
 Datagen cost uses requested CPU, not utilization: CPU-seconds = pod CPU request x wall time.

@@ -81,8 +81,13 @@ def _table_location(bronze_uri, bronze_table_path):
     Hive: s3a://bucket/warehouse/default.db/bronze_raw
     Polaris: s3://bucket/default/bronze_raw (must match the namespace's
     allowed location set during bootstrap, using the s3:// scheme)
+    Unity: None. Unity places the table itself, under the schema's storage
+    root, and its REST endpoint rejects an s3a:// location.
     """
-    if os.getenv("LB_CATALOG_TYPE", "hive") == "polaris":
+    catalog_type = os.getenv("LB_CATALOG_TYPE", "hive")
+    if catalog_type == "unity":
+        return None
+    if catalog_type == "polaris":
         bucket = bronze_uri.replace("s3a://", "").replace("s3://", "").rstrip("/")
         return f"s3://{bucket}/default/bronze_raw"
     return _s3_table_path(bronze_uri, bronze_table_path)

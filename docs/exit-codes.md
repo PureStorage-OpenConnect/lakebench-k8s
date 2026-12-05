@@ -62,7 +62,7 @@ the CLI down every path listed here and checks the code.
 | `run.args` | 2 | a `run` argument or combination is refused before any cluster call |
 | `run.protected_corpus` | 2 | a protected AML corpus (evaluation or robustness role or seed, or a run record from one) reached a command that reads or scores data; `generate --registered-corpus` got a config naming none; or bronze-verify, or its check before `run --stage`, refused the manifest (held-out or spent seed, no corpus seed, missing, unreadable) |
 | `context.changed` | 3 | the kubeconfig changed under the command: a second context, or the pinned context's server or CA moved |
-| `datagen.pods_live` | 3 | `generate`, `run --generate`, a multi-cycle or a continuous run: an earlier datagen Job's pods were still running five minutes after the Job was deleted, and would write into the new corpus |
+| `datagen.pods_live` | 3 | `generate` or a `run` that generates (batch, multi-cycle or continuous): an earlier datagen Job's pods were still running five minutes after the Job was deleted, and would write into the new corpus |
 | `deploy.existing_namespace` | 3 | `deploy --require-new` found the namespace or a bucket already exists; nothing that existed was changed |
 | `deploy.identity_foreign` | 3 | the namespace or a bucket is owned by another deployment, or has no lakebench ownership proof (`deploy`, `destroy`, `clean`) |
 | `deploy.state_copied` | 3 | `deploy` found a state written for another directory or host (a copied directory) |
@@ -80,7 +80,7 @@ the CLI down every path listed here and checks the code.
 | `nameless.v17_state_elsewhere` | 3 | the namespace carries v1.7 state that lives with another config |
 | `run.bronze_nonempty` | 3 | datagen would write over a non-empty bronze prefix: without --regenerate, or with it on a bucket this deployment cannot prove it owns (a continuous run too, when objects land in the prefix after its reset) |
 | `run.deps_mismatch` | 3 | the recorded dependency set does not check, or the server or a query engine pod runs another set than the deployment recorded |
-| `run.series_mismatch` | 3 | a `run` that reuses the corpus (`--skip-generate`, or one cycle without `--generate`) finds its series marker unfinished, unreadable, or written for another cycle count, window or generation than the config's |
+| `run.series_mismatch` | 3 | a `run` that reuses the corpus (`--skip-generate`, or one cycle with `--stage` or `--deploy-only`) finds its series marker unfinished, unreadable, or written for another cycle count, window or generation than the config's |
 | `series.corpus_changed` | 3 | the bronze corpus changed during or between repetitions of `run --repeat` |
 | `capacity.shortfall` | 4 | free cluster capacity is below the run's floor, or its largest pod fits no node |
 | `capacity.unknown` | 4 | the run's capacity check could not read the nodes or pods (the check fails closed) |
@@ -92,9 +92,9 @@ the CLI down every path listed here and checks the code.
 | `plan.missing_storage_class` | 4 | `plan` finds a prerequisite failing (the scratch StorageClass, the Spark Operator, Stackable or another check), cannot check one of those three, finds too little free capacity, or cannot read a config value the sizing needs |
 | `run.deps_missing` | 4 | the deployment has no dependency server (deployed by 1.6, or never deployed) |
 | `run.deps_stale` | 4 | the dependency set is not verified for this config: the deploy did not finish, the request changed since deploy, or the server has no Ready pod |
-| `run.no_corpus` | 4 | a `run` that reuses the corpus (`--skip-generate`, or one cycle without `--generate`) finds no corpus in bronze: nothing was generated yet |
+| `run.no_corpus` | 4 | a `run` that reuses the corpus (`--skip-generate`, or one cycle with `--stage` or `--deploy-only`) finds no corpus in bronze: nothing was generated yet |
 | `run.prereq_failed` | 4 | a `run` preflight check failed |
-| `s3.unreachable` | 4 | `generate` or `run --generate` cannot read the bronze bucket to check it is empty, or a `run` that reuses bronze cannot read its corpus series marker |
+| `s3.unreachable` | 4 | `generate` or a generating `run` cannot read the bronze bucket to check it is empty, or a `run` that reuses bronze cannot read its corpus series marker |
 | `confirm.declined` | 5 | a confirmation prompt was answered no |
 | `confirm.non_tty` | 5 | a confirmation prompt got no answer (no terminal, end of input) or was declined |
 | `run.namespace_missing_no_yes` | 5 | `run` would create a missing namespace and was not given --yes |

@@ -99,12 +99,10 @@ REFUSED: dict[str, Refusal] = {
         "lakebench init --from OLD.yaml -o NEW.yaml",
         "it rewrote configs lossily and wrote secrets in plaintext",
     ),
-    "clean bronze": Refusal(
-        "lakebench run CONFIG --generate --regenerate" + _RECLAIM, _REASON_CORPUS
-    ),
+    "clean bronze": Refusal("lakebench run CONFIG --regenerate" + _RECLAIM, _REASON_CORPUS),
     "clean data": Refusal(
         "lakebench clean silver CONFIG and lakebench clean gold CONFIG, then "
-        "lakebench run CONFIG --generate --regenerate" + _RECLAIM,
+        "lakebench run CONFIG --regenerate" + _RECLAIM,
         _REASON_CORPUS,
     ),
     "clean metrics": _EVIDENCE,

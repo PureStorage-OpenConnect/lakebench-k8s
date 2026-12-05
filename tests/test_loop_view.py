@@ -220,6 +220,21 @@ def test_the_live_panel_starts_with_the_first_iteration_and_stops_once():
     assert "Loop  iteration 2 of 2" in console.file.getvalue()
 
 
+def test_standard_error_lines_print_above_the_live_panel_while_it_is_up():
+    # A second console on standard error writes past rich's redirect: each
+    # line left a copy of the panel behind and the redraw painted over it.
+    console = _console(terminal=True)
+    err = _console(terminal=True)
+    view = LoopView(console, 2, live=True, err_console=err)
+    view.begin_iteration(1)
+    err.print("Datagen slice 2/60: x to y")
+    view.stop()
+    assert "Datagen slice 2/60: x to y" in console.file.getvalue()
+    assert err.file.getvalue() == ""
+    err.print("after the panel")
+    assert err.file.getvalue() == "after the panel\n"
+
+
 def test_a_view_without_live_never_starts_a_panel():
     view = LoopView(_console(terminal=True), 2)
     view.begin_iteration(1)

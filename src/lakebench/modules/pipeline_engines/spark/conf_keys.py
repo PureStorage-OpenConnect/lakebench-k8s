@@ -140,8 +140,9 @@ LAKEBENCH_OWNED_SPARK_KEYS: frozenset[str] = frozenset(
 # deployment's dependency set through spark.jars (and spark.submit.pyFiles
 # for Delta); the other jar keys would load jars from elsewhere, resolve
 # again, or change which copy of a class wins, so they stay owned and
-# unwritten. The Unity catalog path, which no supported combination
-# reaches, writes a token. The drift test checks written == owned - these.
+# unwritten. The catalog token is owned and unwritten too: Polaris signs in
+# with a client credential and Unity runs without authorization. The drift
+# test checks written == owned - these.
 OWNED_AHEAD_OF_WRITER: frozenset[str] = frozenset(
     {
         "spark.jars.packages",

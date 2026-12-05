@@ -27,7 +27,7 @@ class TestComponentValidation:
     @pytest.mark.parametrize(
         ("catalog", "fmt", "loc"),
         [
-            ("unity", "iceberg", ("architecture",)),
+            ("unity", "delta", ("architecture",)),
             ("polaris", "delta", ("architecture",)),
             ("hive", "hudi", ("architecture", "table_format", "type")),
         ],
@@ -308,3 +308,21 @@ def test_trigger_intervals_need_a_whole_number_and_a_unit(value, ok):
     else:
         with pytest.raises(ValueError):
             make_config(**cfg)
+
+
+def test_unity_is_refused_and_unlisted_until_it_is_released():
+    """Unity Catalog is held back until 1.8.2: releasing it flips UNITY_RELEASED and
+    removes this test (tests/test_unity_catalog.py covers the released recipes)."""
+    from pydantic import ValidationError
+
+    from lakebench.config import recipes as rc
+    from lakebench.config import schema
+
+    assert rc.UNITY_RELEASED is False
+    assert not set(rc.UNITY_RECIPES) & set(rc.RECIPES)
+    assert all(c[0] != "unity" for c in schema._SUPPORTED_COMBINATIONS)
+    for recipe in rc.UNITY_RECIPES:
+        with pytest.raises(ValidationError, match="arrive in 1.8.2"):
+            make_config(recipe=recipe)
+    with pytest.raises(ValidationError, match="arrive in 1.8.2"):
+        make_config(architecture={"catalog": {"type": "unity"}})

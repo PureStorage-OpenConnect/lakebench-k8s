@@ -1648,7 +1648,7 @@ def _check_series_reuse(
     skip_generate: bool,
 ) -> dict[str, Any] | None:
     """For a batch run that reuses the corpus in bronze (``--skip-generate``,
-    or one cycle without ``--generate``): the corpus series marker must
+    ``--stage``, ``--deploy-only``): the corpus series marker must
     describe a finished generate of this config (``deploy.corpus.
     series_problem``), or the run is refused (exit 3) after the read-only
     prerequisites and before anything is deployed or submitted. Returns the run's ``cycle_series`` record (with the marker's
@@ -1679,11 +1679,7 @@ def _check_series_reuse(
             next="fix the config's datagen block",
         ) from None
     if why:
-        fix = (
-            f"lakebench run {config_file} --regenerate"
-            if cycles > 1
-            else f"lakebench run {config_file} --generate --regenerate"
-        )
+        fix = f"lakebench run {config_file} --regenerate"
         raise SafetyRefusal(
             f"Cannot reuse the corpus in bronze: {why}",
             why="a run that reuses bronze must read the corpus its config describes",
@@ -1694,7 +1690,7 @@ def _check_series_reuse(
     if read.series is None and bronze_holds_data(cfg, s3) is False:
         raise PrerequisiteError(
             "Bronze holds no corpus to reuse: nothing was generated for this deployment yet",
-            next=f"generate it with `lakebench run {config_file} --generate`",
+            next=f"generate it with `lakebench run {config_file}`",
             where=read.where,
             path="run.no_corpus",
         )
@@ -1782,16 +1778,6 @@ def run(
             help="Continuous run duration in seconds (default: from config, typically 1800)",
         ),
     ] = None,
-    include_datagen: Annotated[
-        bool,
-        typer.Option(
-            "--generate",
-            help=(
-                "Run datagen before pipeline stages (single-cycle batch only: a multi-cycle "
-                "run generates in its cycles and refuses it; continuous always runs datagen)"
-            ),
-        ),
-    ] = False,
     skip_deploy: Annotated[
         bool,
         typer.Option(
@@ -1817,7 +1803,8 @@ def run(
         typer.Option(
             "--skip-generate",
             help=(
-                "Batch: reuse the corpus already in bronze. Refused (exit 3) when its "
+                "Batch: reuse the corpus already in bronze instead of generating one. "
+                "Refused (exit 3) when its "
                 "series marker says the generate did not finish or was made for another "
                 "cycle count, window or generation than the config's; a multi-cycle run "
                 "needs a marker"
@@ -1833,9 +1820,8 @@ def run(
                 "created, before generating (before cycle 0 of a multi-cycle "
                 "run); refused on any other bucket. Without it, a non-empty "
                 "datagen prefix is refused (exit 3), so existing datagen output "
-                "is never overwritten silently. Takes --generate on a "
-                "single-cycle run, nothing more on a multi-cycle run, and is "
-                "refused when the run does not generate."
+                "is never overwritten silently. Refused when the run does not "
+                "generate (--skip-generate, --stage, --deploy-only)."
             ),
         ),
     ] = False,
@@ -1844,8 +1830,7 @@ def run(
         typer.Option(
             "--allow-stale-bronze",
             help=(
-                "On a batch run with --generate, a multi-cycle batch run without --skip-generate, "
-                "or --generate-only: "
+                "On a batch or loop run that generates, or --generate-only: "
                 "generate over objects "
                 "already in the datagen prefix of a bronze bucket this "
                 "deployment did not create. Rows may be over-counted; "
@@ -1941,9 +1926,10 @@ def run(
     After gold finalize, runs a query benchmark (QpH).
     Use --skip-benchmark to skip the benchmark stage.
 
-    With --generate (single-cycle batch), generates data first, then runs the
-    full pipeline. A multi-cycle run generates each cycle's slice without it.
-    Continuous mode always runs datagen automatically.
+    Every run generates its corpus first: a single-cycle run in one go, a
+    multi-cycle or loop run one slice per cycle, a continuous run as it
+    streams. --skip-generate reuses the corpus already in bronze instead;
+    --stage runs one stage over it.
 
     With --continuous, runs the continuous pipeline instead:
     starts datagen, then launches bronze-ingest, silver-stream,
@@ -1981,7 +1967,6 @@ def run(
         "continuous": continuous,
         "sustained": sustained,
         "duration": duration,
-        "include_datagen": include_datagen,
         "skip_deploy": skip_deploy,
         "skip_infra": skip_infra,
         "skip_generate": skip_generate,
@@ -2020,7 +2005,6 @@ def _run_once(
     continuous: bool,
     sustained: bool,
     duration: int | None,
-    include_datagen: bool,
     skip_deploy: bool,
     skip_infra: bool,
     skip_generate: bool,
@@ -2071,6 +2055,10 @@ def _run_once(
     )
 
     _run_mode = _plan.mode
+    # The corpus generated in one go before the stages (a single-cycle batch
+    # or local run that does not reuse it); a multi-cycle run generates per
+    # cycle and a continuous run as it streams.
+    include_datagen = _plan.generates
     apply_run_mode(cfg, _run_mode)
     if local:
         _support = support_state_for_config(cfg, _run_mode, system="local")
@@ -2191,8 +2179,8 @@ def _run_once(
 
             _datagen_runs = _datagen_job_state(cfg.get_namespace())[0] != "finished"
         elif not _continuous:
-            # Batch creates datagen pods only in Phase 3 (--generate without
-            # --skip-generate) or per cycle of a multi-cycle run that does not
+            # Batch creates datagen pods in Phase 3 (a single-cycle run that
+            # generates) or per cycle of a multi-cycle run that does not
             # reuse its corpus (--skip-generate); otherwise none is counted.
             _datagen_runs = not skip_generate and bool(
                 include_datagen or cfg.architecture.pipeline.cycles > 1
@@ -2220,8 +2208,8 @@ def _run_once(
     else:
         print_info("Skipping prerequisites (--skip-preflight)")
 
-    # A batch run that reuses the corpus in bronze (--skip-generate, or one
-    # cycle without --generate) checks its series marker after the read-only
+    # A batch run that reuses the corpus in bronze (--skip-generate, --stage
+    # or --deploy-only) checks its series marker after the read-only
     # prerequisites and before anything is deployed or submitted: an
     # unfinished generate, or another cycle count, window or generation than
     # the config's, is refused (deploy.corpus).
@@ -2618,7 +2606,11 @@ def _run_once(
                 pipeline_success = False
                 raise typer.Exit(ExitCode.FAILED)  # noqa: B904
         else:
-            print_info("Skipped (use --generate to include datagen)")
+            print_info(
+                "Skipped (each cycle generates its own slice)"
+                if cfg.architecture.pipeline.cycles > 1 and not skip_generate
+                else "Skipped (reusing the corpus in bronze)"
+            )
 
         # -- Phase 4/7: Pipeline stages ---------------------------------------------
         console.print()
@@ -2678,8 +2670,7 @@ def _run_once(
         # --skip-generate reuses a finished multi-cycle corpus (checked
         # against its series marker before Phase 1). Cycle 0 of a generate is
         # a fresh write behind the bronze gate: an owned non-empty prefix,
-        # a leftover series marker included, is refused unless --regenerate
-        # (--generate is refused on a multi-cycle run).
+        # a leftover series marker included, is refused unless --regenerate.
         _cycles_generate = total_cycles > 1 and not skip_generate
         # What the cycle-0 gate allowed: the cycle deployers take it, not the
         # flag, so objects that land after the gate found the prefix empty
@@ -2756,7 +2747,12 @@ def _run_once(
                 stale_allowed=_cycle_stale_allowed,
                 stale_record=_cycle_stale_record,
                 set_inflight=_set_inflight,
-                view=LoopView(console, total_cycles, live=live_wanted(console, err_console)),
+                view=LoopView(
+                    console,
+                    total_cycles,
+                    live=live_wanted(console, err_console),
+                    err_console=err_console,
+                ),
             )
 
         for cycle_idx in range(total_cycles):

@@ -18,6 +18,11 @@ deployment's namespace (Category 1). An existing deployment keeps its own:
   ``benchmark`` and ``destroy`` read it back, so separate invocations agree
   (a value generated at config load would differ per invocation).
 
+- **Unity credential encryption key** (Secret ``lakebench-unity-encryption``,
+  key ``key``). Unity encrypts the object store key it stores with it and cannot
+  read the value back under another key, so deploy generates it once and every
+  later deploy reads it back.
+
 Values are never logged.
 """
 
@@ -42,6 +47,8 @@ POLARIS_DB_SECRET = "lakebench-polaris-db"
 POLARIS_DB_KEY = "password"
 POLARIS_CLIENT_SECRET = "lakebench-polaris-client"
 POLARIS_CLIENT_KEY = "clientSecret"
+UNITY_ENCRYPTION_SECRET = "lakebench-unity-encryption"
+UNITY_ENCRYPTION_KEY = "key"
 POSTGRES_PVC = "data-lakebench-postgres-0"
 
 # The fixed v1.6 values. Used only to keep a deployment v1.6 created working.
@@ -247,6 +254,18 @@ def ensure_polaris_client_secret(
         )
     return create_secret(
         core_v1, cfg, namespace, POLARIS_CLIENT_SECRET, POLARIS_CLIENT_KEY, _generate(32), "polaris"
+    )
+
+
+def ensure_unity_encryption_key(core_v1: Any, cfg: LakebenchConfig, namespace: str) -> str:
+    """The key Unity encrypts its stored object store key with, from its Secret
+    or written to it now: 32 random bytes, base64, the form Unity requires."""
+    stored = read_secret_key(core_v1, namespace, UNITY_ENCRYPTION_SECRET, UNITY_ENCRYPTION_KEY)
+    if stored:
+        return stored
+    value = base64.b64encode(secrets.token_bytes(32)).decode("ascii")
+    return create_secret(
+        core_v1, cfg, namespace, UNITY_ENCRYPTION_SECRET, UNITY_ENCRYPTION_KEY, value, "unity"
     )
 
 

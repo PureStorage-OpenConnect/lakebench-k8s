@@ -36,11 +36,12 @@ CASES = [
     (["--skip-deploy", "--deploy-only"], "--skip-deploy skips the deploy"),
     (["--generate-only", "--skip-generate"], "--generate-only and --skip-generate cannot be"),
     (["--local", "--force-rebuild"], "--local does not deploy, generate on its own, rebuild"),
-    (["--regenerate"], "--regenerate only applies when the run generates"),
-    (["--continuous", "--generate", "--regenerate"], "--regenerate does not apply to a local"),
-    (["--allow-stale-bronze"], "--allow-stale-bronze only applies when the run generates"),
-    (["--generate", "--skip-generate"], "--skip-generate and --generate cannot be combined"),
-    (["--generate", "--cycles"], "--generate does not apply to a multi-cycle run"),
+    (["--skip-generate", "--regenerate"], "--regenerate only applies when the run generates"),
+    (["--continuous", "--regenerate"], "--regenerate does not apply to a local"),
+    (
+        ["--skip-generate", "--allow-stale-bronze"],
+        "--allow-stale-bronze only applies when the run generates",
+    ),
     (["--generate-only", "--cycles"], "--generate-only does not apply to a multi-cycle run"),
     (
         ["--skip-generate", "--cycles", "--financial"],
@@ -61,7 +62,6 @@ CASES = [
     # Not flags: --loop is a config whose pipeline.mode is loop.
     (["--loop", "--force-reset"], "--force-reset only applies to a continuous run"),
     (["--loop", "--repeat", "2"], "--repeat does not apply to a multi-cycle run"),
-    (["--loop", "--generate"], "--generate does not apply to a multi-cycle run"),
     (["--loop", "--generate-only"], "--generate-only does not apply to a multi-cycle run"),
     (["--loop", "--skip-generate"], "--skip-generate does not apply to a multi-cycle financial"),
     (["--loop", "--stage", "silver-build"], "--stage does not apply to a loop run"),
@@ -114,22 +114,23 @@ def test_run_validation_zero_cluster_calls(argv, message, tmp_path, monkeypatch,
 @pytest.mark.parametrize(
     ("kw", "mode", "cycles", "refused"),
     [
-        ({"include_datagen": True}, "batch", 1, False),
+        ({}, "batch", 1, False),
         ({"generate_only": True}, "batch", 1, False),
         ({"generate_only": True}, "continuous", 1, False),
         ({}, "batch", 2, False),
+        ({}, "loop", 3, False),
         ({"skip_generate": True}, "batch", 2, True),
-        ({}, "batch", 1, True),
-        ({"include_datagen": True, "skip_generate": True}, "batch", 1, True),
-        ({"include_datagen": True}, "continuous", 1, True),
-        ({"include_datagen": True, "local": True}, "batch", 1, True),
+        ({"skip_generate": True}, "batch", 1, True),
+        ({"stage": "silver-build"}, "batch", 1, True),
+        ({}, "continuous", 1, True),
+        ({"local": True}, "batch", 1, True),
         ({"deploy_only": True}, "batch", 2, True),
     ],
 )
 def test_allow_stale_bronze_only_where_a_generate_reads_it(kw, mode, cycles, refused):
     """The flag is read only by the bronze gate before a run's own datagen:
-    --generate-only, a batch --generate, or a multi-cycle batch run that
-    generates (a multi-cycle --skip-generate reuses its corpus, no gate)."""
+    --generate-only, or a batch or loop run that generates (--skip-generate
+    and --stage reuse the corpus, no gate)."""
     rule = next(r for r in RUN_RULES if "--allow-stale-bronze" in str(r.message))
     ctx = RunContext(mode=mode, cycles=cycles)
     assert rule.broken(RunArgs(allow_stale_bronze=True, **kw), ctx) is refused
@@ -166,7 +167,6 @@ def test_multi_cycle_skip_generate_is_refused_only_for_financial():
         ({"force_rebuild": True}, False),
         ({"force_reset": True}, True),
         ({"repeat": 2}, True),
-        ({"include_datagen": True}, True),
         ({"generate_only": True}, True),
         ({"skip_generate": True}, True),
         ({"stage": "silver-build"}, True),
@@ -191,6 +191,35 @@ def test_loop_run_flag_rows(kw, refused):
         )
     )
     assert bool(run_args_problems(RunArgs(**kw), cfg)) is refused
+
+
+@pytest.mark.parametrize(
+    ("mode", "cycles", "kw", "generates"),
+    [
+        ("batch", 1, {}, True),
+        ("batch", 1, {"local": True}, True),
+        ("batch", 1, {"skip_generate": True}, False),
+        ("batch", 1, {"stage": "silver-build"}, False),
+        ("batch", 1, {"deploy_only": True}, False),
+        ("batch", 1, {"generate_only": True}, False),
+        # These generate per cycle or as they stream, not in one go.
+        ("batch", 2, {}, False),
+        ("loop", 12, {}, False),
+        ("continuous", 1, {}, False),
+    ],
+)
+def test_a_run_generates_up_front_unless_it_reuses_the_corpus(mode, cycles, kw, generates):
+    from types import SimpleNamespace
+
+    from lakebench.cli._run_args import validate_run_args
+
+    cfg = SimpleNamespace(
+        architecture=SimpleNamespace(
+            pipeline=SimpleNamespace(mode=mode, cycles=cycles),
+            workload=SimpleNamespace(schema_type=SimpleNamespace(value="customer360")),
+        )
+    )
+    assert validate_run_args(RunArgs(**kw), cfg).generates is generates
 
 
 def test_a_loop_run_resolves_to_the_loop_mode():

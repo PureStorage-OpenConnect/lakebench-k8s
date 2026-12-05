@@ -881,7 +881,9 @@ def test_local_run_exits_one_when_its_record_fails(tmp_path, monkeypatch) -> Non
     cfg = tmp_path / "c.yaml"
     init = CliRunner().invoke(app, ["init", "--output", str(cfg), "--scale", "1"])
     assert init.exit_code == 0, init.output
-    result = CliRunner().invoke(app, ["run", str(cfg), "--local", "--skip-benchmark", "--yes"])
+    result = CliRunner().invoke(
+        app, ["run", str(cfg), "--local", "--skip-generate", "--skip-benchmark", "--yes"]
+    )
     assert result.exit_code == 1, result.output
     assert "Verdict: gold has 0 rows" in result.output
     saved = _saved_record(tmp_path)

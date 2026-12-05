@@ -19,8 +19,8 @@
   the stream apps and exits 1, and a cycle that exceeds it fails the run.
   Stream start deadline 1,800 s.
 - **Repeat batch run** on one deployment: needs `--force-rebuild` (silver
-  refuses to overwrite a populated table). With `--generate` it also needs
-  `--regenerate`, which works only on a bronze bucket this deployment can
+  refuses to overwrite a populated table). Unless it reuses the corpus with
+  `--skip-generate`, it also needs `--regenerate`, which works only on a bronze bucket this deployment can
   prove it owns; on any other bucket `--regenerate` is refused and
   `--allow-stale-bronze` generates over the objects and records that
   ([3](generation.md#3-data-generation)). `--skip-generate` reuses the

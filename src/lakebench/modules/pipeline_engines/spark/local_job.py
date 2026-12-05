@@ -320,7 +320,7 @@ _ROOT_CAUSES: tuple[tuple[str, str], ...] = (
     (
         "OutOfMemoryError",
         "Out of memory. Either the dataset is larger than the configured scale "
-        "(regenerate with --generate, which clears bronze first) or this job "
+        "(run again without --skip-generate, which clears bronze first) or this job "
         "needs more than its local profile allows.",
     ),
     (
@@ -330,11 +330,11 @@ _ROOT_CAUSES: tuple[tuple[str, str], ...] = (
     (
         "UNRESOLVED_COLUMN",
         "Input schema does not match what the pipeline expects. Regenerate "
-        "bronze with --generate rather than hand-written data.",
+        "bronze by running without --skip-generate rather than using hand-written data.",
     ),
     (
         "PATH_NOT_FOUND",
-        "Input path does not exist. Generate data first: run --local --generate.",
+        "Input path does not exist. Generate data first: run --local without --skip-generate.",
     ),
 )
 

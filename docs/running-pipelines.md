@@ -7,12 +7,12 @@ Guide: run the pipeline with `lakebench run` and read what it measured.
 ## Basic usage
 
 ```bash
-lakebench run my-config.yaml --generate   # first run: generate the corpus, then the pipeline
-lakebench run my-config.yaml              # later runs: reuse the corpus in bronze
+lakebench run my-config.yaml                  # generate the corpus, then the pipeline
+lakebench run my-config.yaml --skip-generate  # rerun over the corpus in bronze
 ```
 
-- `run` runs the stages in order, waits for each, runs the benchmark and saves metrics.
-- Without `--generate`, `run` reuses the corpus in bronze. On an empty bronze bucket it exits 4 and names `--generate`.
+- `run` generates the corpus, runs the stages in order, waits for each, runs the benchmark and saves metrics.
+- A bronze bucket that already holds data is refused (exit 3): add `--skip-generate` to reuse it or `--regenerate` to replace it. `--skip-generate` on an empty bronze bucket exits 4.
 - The output shows per-stage timing, a QpH (queries per hour) score and the metrics file path.
 
 Common variations:
@@ -21,7 +21,6 @@ Common variations:
 lakebench run my-config.yaml --stage silver-build          # one stage only
 lakebench run my-config.yaml --timeout 7200                # 2 h per job
 lakebench run my-config.yaml --skip-benchmark              # no query benchmark
-lakebench run my-config.yaml --generate --timeout 7200     # datagen, then everything
 ```
 
 The per-job timeout defaults to `max(3600, scale * 120)` seconds. AML adds
@@ -103,8 +102,8 @@ architecture:
 - Cycle 1 creates the tables with a full overwrite.
 - Later cycles are incremental: silver appends new rows, gold merges on a
   date watermark. Each cycle is a new "day" of table growth.
-- The run generates on its own. `--generate` is refused (exit 2): a corpus
-  generated first would be read again by cycle 0.
+- The run generates one slice before each cycle, never the whole corpus
+  up front, which cycle 0 would read again.
 - A non-empty datagen prefix is refused (exit 3) unless you pass
   `--regenerate`, which clears it on a bucket this deployment created.
 - To rerun the cycles over the same corpus, add `--skip-generate`. Each
@@ -183,8 +182,7 @@ Each stage reads only what the stage before it committed.
 
 ### Datagen and offered load
 
-- Datagen starts once the three streams are running. No `--generate` is
-  needed; that flag is for batch only.
+- Datagen starts once the three streams are running.
 - The measurement window opens at datagen's first file. Lakebench warns if
   none arrives within 300 s.
 - Datagen writes for the whole window. Every pod writes as fast as it can

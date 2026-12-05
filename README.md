@@ -58,7 +58,7 @@ lakebench init --endpoint http://your-s3-endpoint:80    # writes lakebench.yaml
 export LAKEBENCH_S3_ACCESS_KEY=...
 export LAKEBENCH_S3_SECRET_KEY=...
 lakebench admin install --component all lakebench.yaml  # once per cluster
-lakebench run lakebench.yaml --generate --yes           # deploy, generate, run workload
+lakebench run lakebench.yaml --yes                      # deploy, generate, run workload
 lakebench report lakebench.yaml                         # print results
 lakebench destroy lakebench.yaml --yes                  # remove what this deployment created
 ```
