@@ -4,6 +4,12 @@ All notable changes to Lakebench are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- **A loop run's live panel stays one panel at the bottom of the terminal.** Status lines on standard error, such as each datagen slice's window, wrote past the panel, so a copy of the panel was left in the scrollback per line and the line itself was drawn over.
+
 ## [1.8.0] - 2026-12-04
 
 ### Added

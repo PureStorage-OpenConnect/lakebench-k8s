@@ -13,11 +13,13 @@ measures nothing, so a run's numbers are the same with or without it.
 
 from __future__ import annotations
 
+import io
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from rich.ansi import AnsiDecoder
 from rich.columns import Columns
 from rich.console import Group
 from rich.live import Live
@@ -129,6 +131,43 @@ def live_wanted(console: Any, err_console: Any) -> bool:
     return all(c.is_terminal and not c.is_dumb_terminal for c in (console, err_console))
 
 
+class _ThroughLive(io.TextIOBase):
+    """A stream whose lines print through the live panel's console, above the
+    panel.
+
+    Rich's ``redirect_stderr`` does not cover another ``Console`` on standard
+    error: a console unwraps the redirect and writes to the terminal itself,
+    so its lines land inside the panel's last drawing, the next redraw paints
+    over them and the panel is left behind once per line.
+    """
+
+    def __init__(self, console: Any, file: Any) -> None:
+        self._console = console
+        self._file = file
+        self._partial = ""
+        self._decoder = AnsiDecoder()
+
+    def write(self, text: str) -> int:
+        *lines, self._partial = (self._partial + text).split("\n")
+        if lines:
+            self._console.print(
+                Text("\n").join(self._decoder.decode_line(line) for line in lines),
+                soft_wrap=True,
+            )
+        return len(text)
+
+    def flush(self) -> None:
+        if self._partial:
+            self._console.print(self._decoder.decode_line(self._partial), soft_wrap=True)
+            self._partial = ""
+
+    def isatty(self) -> bool:
+        return bool(self._file.isatty())
+
+    def fileno(self) -> int:
+        return int(self._file.fileno())
+
+
 @dataclass
 class _Stage:
     name: str
@@ -150,9 +189,14 @@ class LoopView:
         total: int,
         *,
         live: bool = False,
+        err_console: Any = None,
         now: Callable[[], float] = time.monotonic,
     ) -> None:
         self.console = console
+        #: The standard error console, whose lines go through the panel's
+        #: console while the panel is up.
+        self.err_console = err_console
+        self._err_file: Any = None
         self.total = total
         self.live = live
         self._now = now
@@ -178,6 +222,9 @@ class LoopView:
                 redirect_stderr=True,
             )
             self._live.start()
+            if self.err_console is not None:
+                self._err_file = self.err_console._file
+                self.err_console.file = _ThroughLive(self.console, self.err_console.file)
 
     def stage(self, name: str) -> None:
         now = self._now()
@@ -215,6 +262,9 @@ class LoopView:
         """End the live panel, leaving its last drawing on the screen."""
         if self._live is not None:
             live, self._live = self._live, None
+            if self.err_console is not None:
+                self.err_console.file.flush()
+                self.err_console.file = self._err_file
             live.stop()
 
     def _finish_running(self, now: float) -> None:

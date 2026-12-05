@@ -2756,7 +2756,12 @@ def _run_once(
                 stale_allowed=_cycle_stale_allowed,
                 stale_record=_cycle_stale_record,
                 set_inflight=_set_inflight,
-                view=LoopView(console, total_cycles, live=live_wanted(console, err_console)),
+                view=LoopView(
+                    console,
+                    total_cycles,
+                    live=live_wanted(console, err_console),
+                    err_console=err_console,
+                ),
             )
 
         for cycle_idx in range(total_cycles):
