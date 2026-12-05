@@ -42,7 +42,7 @@ architecture:
 
 | Key | Default | Effect |
 |---|---|---|
-| `architecture.catalog.type` | `hive` | `hive`, `polaris` or `unity`. `none` has no supported recipe and is refused. |
+| `architecture.catalog.type` | `hive` | `hive` or `polaris`. `unity` and `none` have no supported recipe and are refused. |
 | `architecture.catalog.hive.resources.cpu_min` | `500m` | HiveCluster CPU request |
 | `architecture.catalog.hive.resources.cpu_max` | `2` | HiveCluster CPU limit |
 | `architecture.catalog.hive.resources.memory` | `4Gi` | HiveCluster memory request and limit |

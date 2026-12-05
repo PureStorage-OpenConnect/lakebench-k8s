@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import re
+from collections.abc import Mapping
 from enum import Enum
 from typing import Any, ClassVar, Literal
 
@@ -1252,7 +1253,7 @@ class CatalogConfig(ConfigModel):
     """Catalog service configuration."""
 
     type: CatalogType = CatalogType.HIVE
-    """Catalog service: `hive`, `polaris` or `unity`. `none` has no supported recipe and is refused."""
+    """Catalog service: `hive` or `polaris`. `unity` and `none` have no supported recipe and are refused."""
     hive: HiveConfig = Field(default_factory=HiveConfig)
     """Hive Metastore settings, used when `type` is `hive`."""
     polaris: PolarisConfig = Field(default_factory=PolarisConfig)
@@ -2401,14 +2402,20 @@ class WorkloadConfig(ConfigModel):
 # Iceberg-native here, so neither has a Delta combination.
 _QUERY_ENGINE_ORDER = ("trino", "spark-thrift", "duckdb", "none")
 _CATALOG_ORDER = ("hive", "polaris", "unity")
-_SUPPORTED_COMBINATIONS = sorted(
-    {
-        tuple(_recipes.recipe_components(name).values())
-        for name in _recipes.RECIPES
-        if name != "default"
-    },
-    key=lambda c: (c[1] != "iceberg", _CATALOG_ORDER.index(c[0]), _QUERY_ENGINE_ORDER.index(c[3])),
-)
+
+
+def _combinations_of(recipes: Mapping[str, Any]) -> list[tuple[str, ...]]:
+    return sorted(
+        {tuple(_recipes.recipe_components(name).values()) for name in recipes if name != "default"},
+        key=lambda c: (
+            c[1] != "iceberg",
+            _CATALOG_ORDER.index(c[0]),
+            _QUERY_ENGINE_ORDER.index(c[3]),
+        ),
+    )
+
+
+_SUPPORTED_COMBINATIONS = _combinations_of(_recipes.RECIPES)
 
 
 # What each workload can run on (support layers 2 and 3, config/support.py).
@@ -2475,6 +2482,10 @@ _COMBINATION_NOTES: dict[tuple[str, ...], str] = {
         "recipe (for example unity-iceberg-spark-trino), or Hive for Delta."
     ),
 }
+_UNITY_UNRELEASED_NOTE = (
+    "Unity Catalog is not released in this version of Lakebench; its recipes "
+    "arrive in 1.8.2. Use a Hive or Polaris recipe."
+)
 
 
 def explain_combination(
@@ -2486,6 +2497,8 @@ def explain_combination(
     untested rather than known-broken -- so callers must handle an empty
     string.
     """
+    if catalog == "unity" and not _recipes.UNITY_RELEASED:
+        return _UNITY_UNRELEASED_NOTE
     for key in (
         (catalog, table_format, pipeline_engine, query_engine),
         (table_format, query_engine),
@@ -3497,7 +3510,11 @@ class LakebenchConfig(ConfigModel):
                 from lakebench.config._hints import nearest
 
                 valid = "valid recipes: " + ", ".join(sorted(RECIPES))
-                if _is_recipe_shaped(recipe_name, RECIPES):
+                from lakebench.config.recipes import UNITY_RECIPES
+
+                if recipe_name in UNITY_RECIPES:
+                    detail = _UNITY_UNRELEASED_NOTE
+                elif _is_recipe_shaped(recipe_name, RECIPES):
                     # Every slot names a real component, so the nearest
                     # spelling would swap a component the user chose (a
                     # Unity recipe offered as Hive): say the combination

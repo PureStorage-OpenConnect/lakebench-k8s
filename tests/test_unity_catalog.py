@@ -10,9 +10,9 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from lakebench.config import LakebenchConfig
+from lakebench.config import LakebenchConfig, schema
 from lakebench.config import recipes as rc
-from lakebench.config.schema import _SUPPORTED_COMBINATIONS, explain_combination
+from lakebench.config.schema import explain_combination
 from lakebench.deploy import deployment_secrets as ds
 from lakebench.deploy.engine import TemplateRenderer
 from lakebench.deps import request as req
@@ -30,6 +30,11 @@ UNITY_RECIPES = (
     "unity-iceberg-spark-none",
 )
 REST_URI_TAIL = "/api/2.1/unity-catalog/iceberg"
+
+
+@pytest.fixture(autouse=True)
+def _released(unity_released):
+    """Every test here runs as if Unity were released, as it will be in 1.8.2."""
 
 
 @pytest.fixture
@@ -76,7 +81,7 @@ def test_unity_on_delta_is_refused_with_the_reason():
 def test_supported_combinations_order_is_fixed_by_catalog_then_engine():
     """Polaris and Unity both rank below Hive; with only a catalog test on Hive the
     order of the two tied on the query engine and followed set iteration."""
-    iceberg = [c for c in _SUPPORTED_COMBINATIONS if c[1] == "iceberg"]
+    iceberg = [c for c in schema._SUPPORTED_COMBINATIONS if c[1] == "iceberg"]
     assert [c[0] for c in iceberg] == sorted(
         (c[0] for c in iceberg), key=("hive", "polaris", "unity").index
     )

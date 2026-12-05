@@ -19,7 +19,8 @@ src/lakebench/
   k8s/          Kubernetes client wrapper and OpenShift security (SCC/RBAC)
   metrics/      Pipeline metrics collection, aggregation, and storage
   modules/      Component implementations:
-    catalogs/       hive/, polaris/, unity/ -- catalog deployers
+    catalogs/       hive/, polaris/ -- catalog deployers; unity/ is kept but no
+                    recipe uses it (Unity is unsupported)
     query_engines/  trino/, spark_thrift/, duckdb/ -- deployers + executors
     pipeline_engines/ spark/ -- job manager, monitor, operator, RBAC
     table_formats/  iceberg/, delta/ -- maintenance SQL builders
@@ -777,7 +778,10 @@ carried 55), and the plain Spark 3.5 images ship Java 11.
   only an existing one
   (`src/lakebench/spark/scripts/gold_finalize_delta.py:_safe_write_mode`,
   `src/lakebench/spark/scripts/silver_build_delta.py:_table_exists`).
-  - Unity recipes are Iceberg only, so no Unity recipe runs these scripts.
+  - Unity 0.4.1 claims a fix, but no Unity combination is in
+    `schema.py:_SUPPORTED_COMBINATIONS`.
+  - The workaround stays until a Unity recipe is supported and RTAS is proven
+    live on it.
 
 ### Storage conformance
 

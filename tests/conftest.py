@@ -546,3 +546,15 @@ def _continuous_short_window_check_off(request, monkeypatch):
     from lakebench.cli import _sustained
 
     monkeypatch.setattr(_sustained, "short_window_problem", lambda cfg, run_duration: None)
+
+
+@pytest.fixture
+def unity_released(monkeypatch):
+    """Put the held-back Unity Catalog recipes in, as releasing them in 1.8.2 does."""
+    from lakebench.config import recipes as rc
+    from lakebench.config import schema
+
+    recipes = {**rc.RECIPES, **rc.UNITY_RECIPES}
+    monkeypatch.setattr(rc, "UNITY_RELEASED", True)
+    monkeypatch.setattr(rc, "RECIPES", recipes)
+    monkeypatch.setattr(schema, "_SUPPORTED_COMBINATIONS", schema._combinations_of(recipes))

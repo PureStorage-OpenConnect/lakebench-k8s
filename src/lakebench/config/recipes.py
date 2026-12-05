@@ -46,15 +46,25 @@ RECIPES: dict[str, dict[str, Any]] = {
     "polaris-iceberg-spark-none": _recipe("polaris", "iceberg", "none"),
     "hive-iceberg-spark-duckdb": _recipe("hive", "iceberg", "duckdb"),
     "polaris-iceberg-spark-duckdb": _recipe("polaris", "iceberg", "duckdb"),
-    "unity-iceberg-spark-trino": _recipe("unity", "iceberg", "trino"),
-    "unity-iceberg-spark-thrift": _recipe("unity", "iceberg", "spark-thrift"),
-    "unity-iceberg-spark-none": _recipe("unity", "iceberg", "none"),
-    "unity-iceberg-spark-duckdb": _recipe("unity", "iceberg", "duckdb"),
     # delta.version is left out so DeltaConfig.version="auto" resolves per Spark image.
     "hive-delta-spark-trino": _recipe("hive", "delta", "trino"),
     "hive-delta-spark-thrift": _recipe("hive", "delta", "spark-thrift"),
     "hive-delta-spark-none": _recipe("hive", "delta", "none"),
 }
+
+#: The Unity Catalog recipes are in the code but held back until release 1.8.2:
+#: while UNITY_RELEASED is False they are not in RECIPES, so a Unity config is
+#: refused at load and no listing shows them. To release them, set it to True
+#: and regenerate the docs.
+UNITY_RELEASED = False
+UNITY_RECIPES: dict[str, dict[str, Any]] = {
+    "unity-iceberg-spark-trino": _recipe("unity", "iceberg", "trino"),
+    "unity-iceberg-spark-thrift": _recipe("unity", "iceberg", "spark-thrift"),
+    "unity-iceberg-spark-none": _recipe("unity", "iceberg", "none"),
+    "unity-iceberg-spark-duckdb": _recipe("unity", "iceberg", "duckdb"),
+}
+if UNITY_RELEASED:
+    RECIPES.update(UNITY_RECIPES)
 
 # Alias
 DEFAULT_ALIAS_TARGET = "hive-iceberg-spark-trino"

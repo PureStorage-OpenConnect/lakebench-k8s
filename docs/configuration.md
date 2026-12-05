@@ -635,7 +635,7 @@ What `lb-deps` is and when it resolves again: see [Dependency server](#dependenc
 
 | Field | Type | Default | Tier | Description |
 |---|---|---|---|---|
-| `architecture.catalog.type` | one of `hive`, `polaris`, `unity`, `none` | `hive` | advanced | Catalog service: `hive`, `polaris` or `unity`. `none` has no supported recipe and is refused. |
+| `architecture.catalog.type` | one of `hive`, `polaris`, `unity`, `none` | `hive` | advanced | Catalog service: `hive` or `polaris`. `unity` and `none` have no supported recipe and are refused. |
 | `architecture.catalog.hive.operator.install` | boolean | `false` | advanced | Refused when `true`: deploy never installs the Stackable operators; a cluster admin runs `lakebench admin install --component stackable`. `false` is accepted and does nothing. |
 | `architecture.catalog.hive.operator.namespace` | string | `stackable` | advanced | Namespace for Stackable operators. |
 | `architecture.catalog.hive.operator.version` | string | `25.7.0` | advanced | Stackable SDP chart version a fresh `admin install` uses. |

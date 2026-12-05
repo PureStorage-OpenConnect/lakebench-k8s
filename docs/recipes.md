@@ -56,36 +56,34 @@ Every recipe uses Spark as the pipeline engine. Image defaults:
 
 ## Choosing a Recipe
 
-- **Ad-hoc SQL after the pipeline?** Use `trino` (Standard, Polaris or Unity).
+- **Ad-hoc SQL after the pipeline?** Use `trino` (Standard or Polaris).
 - **REST catalog API, or Stackable Hive Operator already installed?** See
   [Choosing a catalog](#choosing-a-catalog).
 - **ETL only, no interactive queries?** Use a `none` recipe (Standard
-  Headless, Polaris Headless, Unity Headless or Hive Delta Headless). No
-  query engine is deployed.
-- **AML (financial) workload?** Use a Trino + Iceberg recipe (Standard,
-  Polaris or Unity). The financial workload scores recall and precision with SQL on
+  Headless, Polaris Headless or Hive Delta Headless). No query engine is
+  deployed.
+- **AML (financial) workload?** Use a Trino + Iceberg recipe (Standard or
+  Polaris). The financial workload scores recall and precision with SQL on
   Trino, so a config on Delta, or on a `none`, `duckdb` or `spark-thrift`
   recipe, is refused at config load.
 
 ## Choosing a catalog
 
-| Consideration | Hive Metastore | Apache Polaris | Unity Catalog |
-|---|---|---|---|
-| Lakebench default | With no recipe set | Of `lakebench init` | No |
-| Setup | Stackable operators (commons, secret, listener, hive) | None: Lakebench deploys Polaris | None: Lakebench deploys Unity |
-| Protocol | Thrift (binary, port 9083) | Iceberg REST/HTTP (JSON, port 8181), OAuth2 client credentials | Iceberg REST/HTTP (JSON, port 8080), no authorization |
-| Table formats | Iceberg, Delta (the only catalog for Delta) | Iceberg | Iceberg |
-| Multi-engine sharing | Spark and Trino in the same cluster | Any engine with Iceberg REST support | Any engine with Iceberg REST support |
-| Governance | Basic | Access control | Authorization is off in these recipes |
-| Multi-tenancy | Single catalog namespace | Namespace-level isolation | One catalog, a schema per layer |
-| Credential vending | No; credentials injected via SecretClass | No: `stsUnavailable: true`, and Spark and Trino keep static S3 credentials | No: Unity vends the endpoint and no keys, and Spark and Trino keep static S3 credentials |
-| Table paths | `warehouse/<namespace>.db/<table>` | `<namespace>/<table>` | Generated: `__unitystorage/schemas/<id>/tables/<id>` |
-| PostgreSQL backend | `hive` database | Separate `polaris` database | Separate `unity` database |
+| Consideration | Hive Metastore | Apache Polaris |
+|---|---|---|
+| Lakebench default | With no recipe set | Of `lakebench init` |
+| Setup | Stackable operators (commons, secret, listener, hive) | None: Lakebench deploys Polaris |
+| Protocol | Thrift (binary, port 9083) | Iceberg REST/HTTP (JSON, port 8181), OAuth2 client credentials |
+| Table formats | Iceberg, Delta (the only catalog for Delta) | Iceberg |
+| Multi-engine sharing | Spark and Trino in the same cluster | Any engine with Iceberg REST support |
+| Governance | Basic | Access control |
+| Multi-tenancy | Single catalog namespace | Namespace-level isolation |
+| Credential vending | No; credentials injected via SecretClass | No: `stsUnavailable: true`, and Spark and Trino keep static S3 credentials |
+| PostgreSQL backend | `hive` database | Separate `polaris` database |
 
 - **Choose Hive** for the simplest deployment, a single compute cluster, or Delta.
 - **Choose Polaris** for REST access to the catalog, or to share tables across engines or clusters. Lakebench does not use Polaris credential vending.
-- **Choose Unity** to run the Unity Catalog OSS Iceberg REST catalog. It needs Unity Catalog 0.8.0 or later and is Iceberg only. Lakebench does not use Unity credential vending or authorization.
-- Nessie is not implemented.
+- Unity Catalog OSS (lineage, governance) is not supported: no Unity combination is accepted. Nessie is not implemented.
 - Details: [Hive Metastore](component-hive.md), [Polaris](component-polaris.md).
 
 ## Recipe Details
@@ -102,10 +100,6 @@ Every recipe deploys PostgreSQL (the catalog backend) and Spark RBAC.
 | Polaris Headless | Polaris server + bootstrap Job | Hive Metastore, Trino |
 | Polaris Spark SQL | Polaris server + bootstrap Job, Spark Thrift Server | Hive Metastore, Trino |
 | Polaris DuckDB | Polaris server + bootstrap Job, DuckDB pod | Hive Metastore, Trino |
-| Unity | Unity server + bootstrap Job (credential, external locations, catalog, schemas), Trino with the REST catalog connector | Hive Metastore, Polaris |
-| Unity Headless | Unity server + bootstrap Job | Hive Metastore, Polaris, Trino |
-| Unity Spark SQL | Unity server + bootstrap Job, Spark Thrift Server | Hive Metastore, Polaris, Trino |
-| Unity DuckDB | Unity server + bootstrap Job, DuckDB pod | Hive Metastore, Polaris, Trino |
 | Hive Delta Trino | Hive Metastore, Trino coordinator + workers | Polaris |
 | Hive Delta Spark SQL | Hive Metastore, Spark Thrift Server | Trino, Polaris |
 | Hive Delta Headless | Hive Metastore | Trino, Polaris |
@@ -114,14 +108,6 @@ Every recipe deploys PostgreSQL (the catalog backend) and Spark RBAC.
 
 - Hive recipes need the Stackable Hive Operator CRD (`hiveclusters.hive.stackable.tech`) and the commons, listener and secret operators. A cluster admin installs them once: [Stackable operator](component-hive.md#stackable-operator).
 - Polaris recipes: version floors, the client secret and the STS settings are in [Polaris](component-polaris.md). Spark Thrift reaches Polaris through the REST catalog API.
-
-### Unity recipes
-
-- Need Unity Catalog 0.8.0 or later (`images.unity`). The bootstrap Job stores the object store keys in Unity as an `s3_compatible` storage credential, which earlier releases do not have and which is experimental upstream. Unity keeps the secret encrypted under a key in the Secret `lakebench-unity-encryption`, which deploy generates once.
-- Unity hands engines the object store endpoint and no keys, so Spark and Trino keep static S3 credentials, as with Polaris. DuckDB attaches the catalog with credential delegation off and its own S3 secret; with the default it reads no data and fails with HTTP 403.
-- Unity places each table at a generated path, so a tool that guesses a table's location from its name does not work. DuckDB resolves tables through the catalog on every query.
-- On OpenShift the Unity pod runs under the `anyuid` SCC on its own ServiceAccount, `lakebench-unity`, because the image's files are readable only by its own user.
-- Delta is not supported on Unity: see [Excluded Combinations](compatibility-matrix.md#excluded-combinations).
 
 ### Headless recipes (`none`)
 
